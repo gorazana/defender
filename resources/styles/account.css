@@ -1,0 +1,16 @@
+/* My account (UX-W2): one row per signed-in browser, its action at the end. */
+.ui-role-list li.ui-account-session { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: var(--ui-space-3); }
+.ui-account-session > strong, .ui-account-session > span { grid-column: 1; }
+.ui-account-session > .ui-button { grid-column: 2; grid-row: 1 / span 2; justify-self: end; }
+.ui-account-avatar { margin-block-start: var(--ui-space-5); }
+
+/* Each security status keeps its existing action alongside it. */
+.ui-account-security { display: grid; margin: 0; }
+.ui-account-security > div { display: grid; gap: var(--ui-space-2); padding-block: var(--ui-space-3); border-block-start: var(--ui-border-width) solid var(--ui-line); }
+.ui-account-security dt { font-weight: var(--ui-weight-semibold); }
+.ui-account-security dd { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--ui-space-3); margin: 0; }
+.ui-account-security dd > span { color: var(--ui-muted); }
+.ui-account-security form { margin: 0; }
+@media (min-width: breakpoint(tablet)) {
+  .ui-account-security > div { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); align-items: center; gap: var(--ui-space-4); }
+}

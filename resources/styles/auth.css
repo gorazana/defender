@@ -1,0 +1,8 @@
+/* External provider labels are operator-owned and may contain long words.
+   Keep the complete accessible label inside the public auth form. */
+.ui-auth-switch .ui-auth-sso-link {
+  max-inline-size: 100%;
+  min-inline-size: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
