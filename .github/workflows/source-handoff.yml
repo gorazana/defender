@@ -1,0 +1,22 @@
+name: source handoff
+on:
+  push:
+    branches: ['work/core-v020-source-20261129']
+permissions:
+  contents: read
+jobs:
+  archive:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Archive the reviewed package source
+        run: git archive --format=tar.gz --output=defender-source.tar.gz 8832df6036accfdefdfebe9a003098bba9590366
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: defender-source
+          path: defender-source.tar.gz
+          retention-days: 1
