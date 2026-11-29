@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"app/bootstrap"
+	accessfixture "app/tests/packages/access/feature/fixture"
 	corecontracts "github.com/gorazana/core/contracts"
 	"github.com/gorazana/core/facades"
 	"github.com/gorazana/core/http/featuretest"
@@ -85,6 +86,8 @@ func TestSessionsAndInvitations(t *testing.T) {
 		t.Cleanup(func() { config.Add(key, previous) })
 	}
 	app := bootstrap.Boot()
+	accessfixture.InstallLocalisation(t, app)
+	accessfixture.InstallMail(app)
 	for _, command := range []string{"migrate", "db:seed"} {
 		if err := app.MakeArtisan().Call(command); err != nil {
 			t.Fatal(command, err)

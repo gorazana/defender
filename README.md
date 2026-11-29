@@ -1,6 +1,13 @@
-# Gorazana defender
+# Gorazana Defender
 
-Standalone package; module key `access`. Extracted from enterprise-starter main at d1e7d9d1. Application feature tests run via Gorazana Testbench.
+Standalone Go package `github.com/gorazana/defender`, extracted from
+`elcomware/enterprise-starter` main at `d1e7d9d1d755615f44a76e916f890f6414802610`.
+The module key remains `access`; the package version is `0.1.0`.
+Core is pinned to `v0.1.0`, the main commit `48e9d7141283964807f0ce26586fb1c9eb9bd882`.
+
+The following guide describes the module inside a consuming application.
+Run application commands such as `go run . artisan ...` from that application's
+root (for development, `testbench/app`), rather than from this package.
 
 # Access
 
@@ -554,7 +561,7 @@ preferred to unthrottled password guessing.
 - Keep `SESSION_HTTP_ONLY=true`, `SESSION_SAME_SITE=lax` and
   `SESSION_SECURE=true` over HTTPS. Local HTTP development needs a non-secure
   cookie. Use a shared database or Redis session driver when running more
-  than one app instance; see [Session](../../../core/session/README.md).
+  than one app instance; see [Session](https://github.com/gorazana/core/blob/main/session/README.md).
 
 ### Profile images
 
@@ -970,7 +977,7 @@ singletons:
   `core/authz.PrunablePermissions` and `PrunePermissions`, on `permissions`,
   `permission_role` and `permission_user`. Both are idempotent.
 - Core lifecycle ordering, phases and seeder finalisation are described in
-  [core/module](../../../core/module/README.md).
+  [core/module](https://github.com/gorazana/core/blob/main/module/README.md).
 
 ### Route registration
 
@@ -1018,32 +1025,56 @@ The provider registers the Help guides, articles and tasks `access.invite`,
 `providers/help_articles`; guide anchors stay on the existing controls.
 Completion reads stored data (or an explicit core capability) after
 immutable actor, scope and ability checks; clicking through a guide never
-completes a task. See [Help](../../content/help/README.md) for audience and
+completes a task. See [Help](https://github.com/elcomware/enterprise-starter/blob/d1e7d9d1d755615f44a76e916f890f6414802610/modules/content/help/README.md) for audience and
 contract semantics.
 
 ## Testing
 
+Use Go 1.26.11, Node 22 and the existing Gorazana Testbench script. Configure
+Git authentication and `GOPRIVATE=github.com/gorazana/*` for these private repositories.
+
+From this package directory:
+
 ```bash
-go test ./modules/identity/access/domain ./modules/identity/access/usecases
-go test ./modules/identity/access/database/mappers ./modules/identity/access/database/repositories
-go test ./modules/identity/access/tests/feature -run TestAuthViews
-go test ./modules/identity/access/tests/feature/administration
-go test ./modules/identity/access/tests/feature/twofactor
-npm test -- access/resources/js
+go test -count=1 ./...
 ```
 
-- Feature tests boot the app and write to the configured database; isolate the
-  database and session storage first.
-- `tests/feature/external` runs on SQLite. Set `SSO_TEST_POSTGRES_DSN` to a
-  disposable PostgreSQL database to run its PostgreSQL case
-  (`tests/feature/external/postgres`); without it only that case skips.
-- Page-visit helpers audit props. React tests cover forms, tables,
-  confirmation, keyboard behaviour and axe checks.
-- `tests/e2e/shell.spec.ts` (`npm run e2e`) opens every workspace and
-  administration page in light and dark themes and fails on page or console
-  errors.
-- Before committing frontend changes run
-  `npm run types && npm run typecheck && npm run lint && npm test && npm run build`.
+With sibling checkouts named `core`, `testbench`, `tenancy` and `defender`, run
+from their parent directory:
+
+```bash
+(cd testbench && ./testbench init --core ../core)
+./testbench/testbench add ./tenancy ./defender
+./testbench/testbench test ./defender
+./testbench/testbench serve
+```
+
+The script runs Go vet, standalone package tests, the application feature tests
+in `_testbench/`, and this package's Vitest suite. `serve` performs the production
+frontend build and serves the application at `http://127.0.0.1:3000`; `/login`
+is supplied by Defender. Go resolves each original checkout through an app-local
+`replace`; discovery and frontend tooling use refreshed ordinary-file snapshots.
+Package `go.mod` files contain no local replacement paths.
+
+Feature tests use temporary databases and session stores. Test-only adapters
+provide optional external contracts without installing the unrelated starter
+modules. The authentication, tenant isolation and transfer operations still run
+against the real Defender, Tenancy and Core implementation.
+
+The PostgreSQL feature variants are opt-in through `SSO_TEST_POSTGRES_DSN`,
+`RECOVERY_TEST_POSTGRES_DSN` and `SESSIONS_TEST_POSTGRES_DSN`, each pointing to a
+disposable test database. `SESSIONS_PRUNE_MEASURE` enables the separate pruning
+measurement scenario. These are additional checks beyond the default SQLite gate.
+Browser specs live in `tests/e2e/`; run them from a configured consuming app.
+
+### GitHub Actions
+
+The workflow checks out the companion package and Testbench, initializes Core
+`v0.1.0`, and runs the same script gates. Configure the repository or organization
+secret `GORAZANA_READ_TOKEN` with read access to `gorazana/core`,
+`gorazana/testbench`, `gorazana/defender` and `gorazana/tenancy`. The default
+per-repository Actions token cannot fetch these private sibling repositories.
+The workflow reports a missing credential as a failure before running its gates.
 
 ## Limitations
 
@@ -1067,14 +1098,14 @@ npm test -- access/resources/js
 
 ## See also
 
-- [Tenancy](../../platform/tenancy/README.md)
-- [SSO](../sso/README.md)
-- [Session](../../../core/session/README.md)
-- [core/module](../../../core/module/README.md)
-- [Core resources](../../../core/resources/README.md)
-- [Known limitations](../../../docs/known-limitations.md)
-- [Framework surface](../../../docs/framework-surface.md)
-- [Module recipe](../../../docs/module-recipe.md)
+- [Tenancy](https://github.com/gorazana/tenancy)
+- [SSO](https://github.com/elcomware/enterprise-starter/blob/d1e7d9d1d755615f44a76e916f890f6414802610/modules/identity/sso/README.md)
+- [Session](https://github.com/gorazana/core/blob/main/session/README.md)
+- [core/module](https://github.com/gorazana/core/blob/main/module/README.md)
+- [Core resources](https://github.com/gorazana/core/blob/main/resources/README.md)
+- [Known limitations](https://github.com/elcomware/enterprise-starter/blob/d1e7d9d1d755615f44a76e916f890f6414802610/docs/known-limitations.md)
+- [Framework surface](https://github.com/elcomware/enterprise-starter/blob/d1e7d9d1d755615f44a76e916f890f6414802610/docs/framework-surface.md)
+- [Module recipe](https://github.com/elcomware/enterprise-starter/blob/d1e7d9d1d755615f44a76e916f890f6414802610/docs/module-recipe.md)
 
 List pagination uses the shared workspace page-size choices (10, 25, 50, 100) and remembers the account’s choice where the list supports pagination.
 

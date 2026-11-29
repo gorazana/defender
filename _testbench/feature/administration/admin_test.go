@@ -2,19 +2,20 @@ package administration_test
 
 import (
 	"encoding/json"
+	corecontracts "github.com/gorazana/core/contracts"
+	"github.com/gorazana/core/workspace"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
-	corecontracts "github.com/gorazana/core/contracts"
-	"github.com/gorazana/core/workspace"
 	"strings"
 	"testing"
 
 	contractsfoundation "github.com/goravel/framework/contracts/foundation"
 
 	"app/bootstrap"
+	accessfixture "app/tests/packages/access/feature/fixture"
 	"github.com/gorazana/core/facades"
 	"github.com/gorazana/core/http/featuretest"
 	"github.com/gorazana/core/http/inertiatest"
@@ -212,13 +213,21 @@ func TestWorkspaceAndUserAdministration(t *testing.T) {
 		t.Cleanup(func() { config.Add(key, previous) })
 	}
 	app := bootstrap.Boot()
-	// Reserve one unimplemented workspace; installed modules keep their live apps.
+	accessfixture.InstallLocalisation(t, app)
+	audit := accessfixture.InstallAudit(app)
+	// Synthetic placeholders exercise overflow beyond six tiles with only Access and Tenancy.
 	if registry, err := app.Make(corecontracts.WorkspaceRegistryBinding); err != nil {
 		t.Fatal(err)
-	} else if err := registry.(*workspace.Registry).Reserve(corecontracts.WorkspaceApp{
-		Key: "logistics", Name: "Logistics", Icon: "dashboard", Group: workspace.GroupWork, Order: 10,
-		Description: "Planned logistics.", Highlights: []string{"Delivery routes and stops"},
-	}); err != nil {
+	} else if err := registry.(*workspace.Registry).Reserve(
+		corecontracts.WorkspaceApp{
+			Key: "logistics", Name: "Logistics", Icon: "dashboard", Group: workspace.GroupWork, Order: 10,
+			Description: "Planned logistics.", Highlights: []string{"Delivery routes and stops"},
+		},
+		corecontracts.WorkspaceApp{Key: "overflow-alpha", Name: "Overflow Alpha", Icon: "dashboard", Group: workspace.GroupWork, Order: 100},
+		corecontracts.WorkspaceApp{Key: "overflow-beta", Name: "Overflow Beta", Icon: "dashboard", Group: workspace.GroupWork, Order: 101},
+		corecontracts.WorkspaceApp{Key: "overflow-gamma", Name: "Overflow Gamma", Icon: "dashboard", Group: workspace.GroupWork, Order: 102},
+		corecontracts.WorkspaceApp{Key: "overflow-delta", Name: "Overflow Delta", Icon: "dashboard", Group: workspace.GroupWork, Order: 103},
+	); err != nil {
 		t.Fatal(err)
 	}
 	if err := app.MakeArtisan().Call("migrate"); err != nil {
@@ -235,7 +244,7 @@ func TestWorkspaceAndUserAdministration(t *testing.T) {
 	expect(t, response, http.StatusSeeOther, "/login")
 
 	admin := login(t, app, "admin@example.test", password)
-	// Keep launcher overflow covered with the installed apps and one placeholder.
+	// Keep the real Access app and the logistics placeholder visible before overflow.
 	expect(t, admin.post("/workspace/settings", url.Values{
 		"home_apps": {"6"}, "tile_labels": {"1"}, "arrange": {"1"}, "show_overview": {"1"},
 		"show_updates": {"1"}, "show_recent": {"1"}, "show_dock": {"1"}, "dock_apps": {"6"}, "show_pinned": {"1"},
@@ -657,9 +666,9 @@ func TestWorkspaceAndUserAdministration(t *testing.T) {
 	}
 	response, _ = clerk.get("/dashboard")
 	expect(t, response, http.StatusSeeOther, "/login")
-	var resetAudit []map[string]any
-	if err := app.MakeOrm().Query().Table("platform_audit_events").Where("type = ?", "access.user.password_reset").Get(&resetAudit); err != nil || len(resetAudit) != 1 {
-		t.Fatalf("reset audit = %v %v", resetAudit, err)
+	resetAudit := audit.Events(0, "access.user.password_reset")
+	if len(resetAudit) != 1 || resetAudit[0].SubjectID != clerkID || resetAudit[0].Outcome != corecontracts.AuditSuccess {
+		t.Fatalf("reset audit = %+v", resetAudit)
 	}
 	if encoded, _ := json.Marshal(resetAudit); strings.Contains(string(encoded), resetTemporary) || strings.Contains(string(encoded), "Operator-chosen-123!") {
 		t.Fatal("the audit record holds a password")

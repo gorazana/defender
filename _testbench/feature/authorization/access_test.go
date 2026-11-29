@@ -3,23 +3,24 @@ package authorization_test
 import (
 	"encoding/json"
 	contractshttp "github.com/goravel/framework/contracts/http"
-	"io"
-	"net/http"
-	"net/http/httptest"
-	"net/url"
-	"path/filepath"
 	corecontracts "github.com/gorazana/core/contracts"
 	"github.com/gorazana/core/http/inertiatest"
 	"github.com/gorazana/core/module"
 	"github.com/gorazana/core/workspace"
 	"github.com/gorazana/core/workspace/workspacetest"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"app/bootstrap"
+	accessfixture "app/tests/packages/access/feature/fixture"
 	"context"
 	"errors"
 	"fmt"
-	"app/bootstrap"
 	"github.com/gorazana/core/facades"
 	corehttp "github.com/gorazana/core/http"
 	accessmodule "github.com/gorazana/defender"
@@ -40,6 +41,7 @@ func TestAuthorizationSeedingRelationsAndBackendLogin(t *testing.T) {
 		t.Cleanup(func() { config.Add(key, previous) })
 	}
 	app := bootstrap.Boot()
+	accessfixture.InstallLocalisation(t, app)
 	// The starter reserves no launcher placeholders; reserve neutral ones so
 	// the placeholder page and "more apps" paths stay covered.
 	if registry, err := app.Make(corecontracts.WorkspaceRegistryBinding); err != nil {

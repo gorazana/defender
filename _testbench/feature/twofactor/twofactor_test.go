@@ -8,8 +8,9 @@ import (
 	"testing"
 	"time"
 
-	http "github.com/goravel/framework/contracts/http"
 	"app/bootstrap"
+	accessfixture "app/tests/packages/access/feature/fixture"
+	http "github.com/goravel/framework/contracts/http"
 	corecontracts "github.com/gorazana/core/contracts"
 	"github.com/gorazana/core/facades"
 	"github.com/gorazana/core/http/featuretest"
@@ -36,7 +37,7 @@ func code(t *testing.T, secret string, offset int64) string {
 }
 
 // enrol turns two-step verification on and returns the secret and codes.
-func enrol(t *testing.T, c *featuretest.Client) (string, []string) {
+func enrol(t *testing.T, c *featuretest.Client) (string, []string, string) {
 	t.Helper()
 	if step := c.Page("/account/two-factor").Props["step"]; step != "password" {
 		t.Fatalf("first step = %v", step)
@@ -55,7 +56,8 @@ func enrol(t *testing.T, c *featuretest.Client) (string, []string) {
 	if errs := c.Page("/account/two-factor").Props["errors"].(map[string]any); errs["code"] == nil {
 		t.Fatal("a wrong code turned it on")
 	}
-	c.Send("POST", "/account/two-factor/confirm", form(url.Values{"code": {code(t, secret, 0)}}), formType, "", 303)
+	enrolledCode := code(t, secret, 0)
+	c.Send("POST", "/account/two-factor/confirm", form(url.Values{"code": {enrolledCode}}), formType, "", 303)
 	shown := c.Page("/account/two-factor").Props
 	codes := []string{}
 	for _, item := range shown["codes"].([]any) {
@@ -68,7 +70,7 @@ func enrol(t *testing.T, c *featuretest.Client) (string, []string) {
 	if again := c.Page("/account/two-factor").Props; again["step"] != "manage" || again["codes_left"].(float64) != 10 {
 		t.Fatalf("after the codes = %v", again)
 	}
-	return secret, codes
+	return secret, codes, enrolledCode
 }
 
 // signIn passes the password step and returns the held client.
@@ -109,6 +111,10 @@ func TestTwoFactor(t *testing.T) {
 		t.Cleanup(func() { config.Add(key, previous) })
 	}
 	app := bootstrap.Boot()
+	accessfixture.InstallLocalisation(t, app)
+	policy := accessfixture.InstallSettings(app)
+	audit := accessfixture.InstallAudit(app)
+	notifier := accessfixture.InstallNotifications(app)
 	// Test-only adapter supplies a verified identity; production OIDC stays in SSO.
 	app.MakeRoute().Post("/_test/external-sign-in", func(ctx http.Context) http.Response {
 		bridge, e := facades.Resolve[corecontracts.ExternalIdentities](corecontracts.ExternalIdentitiesBinding)
@@ -134,7 +140,7 @@ func TestTwoFactor(t *testing.T) {
 	// Platform: enrol; the secret is stored encrypted.
 	platform := featuretest.New(t, app.MakeRoute(), "localhost")
 	platform.Login("platform@example.test", password)
-	secret, codes := enrol(t, platform)
+	secret, codes, enrolledCode := enrol(t, platform)
 	var stored string
 	_ = pool.QueryRow("SELECT mfa_secret FROM users WHERE email = 'platform@example.test'").Scan(&stored)
 	if stored == "" || strings.Contains(stored, secret) {
@@ -147,7 +153,8 @@ func TestTwoFactor(t *testing.T) {
 	// Sign-in now needs a code; a code is accepted once.
 	second := featuretest.New(t, app.MakeRoute(), "localhost")
 	signIn(t, second, "platform@example.test")
-	second.Send("POST", "/login/two-factor", form(url.Values{"code": {code(t, secret, 0)}}), formType, "", 303) // used to enrol
+	// Replay the actual enrollment code even when setup crossed a TOTP time step.
+	second.Send("POST", "/login/two-factor", form(url.Values{"code": {enrolledCode}}), formType, "", 303)
 	if errs := second.Page("/login/two-factor").Props["errors"].(map[string]any); errs["code"] == nil {
 		t.Fatal("a used code was accepted")
 	}
@@ -228,8 +235,16 @@ func TestTwoFactor(t *testing.T) {
 		t.Fatal(err)
 	}
 	release()
-	if err := app.MakeArtisan().Call(fmt.Sprintf("settings:permissions --tenant=%d --grant-owner", tenant)); err != nil {
-		t.Fatal(err)
+	setPolicy := func(key, value string) {
+		t.Helper()
+		ctx, release, err := operations.EnterTenant(t.Context(), tenant)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer release()
+		if err := policy.Set(ctx, key, value); err != nil {
+			t.Fatal(err)
+		}
 	}
 	owner := featuretest.New(t, app.MakeRoute(), "northwind.example.test")
 	owner.Login("owner@example.test", password)
@@ -246,7 +261,7 @@ func TestTwoFactor(t *testing.T) {
 		t.Fatal(e)
 	}
 	linkRelease()
-	owner.JSON("PUT", "/api/settings", map[string]any{"key": "access.security.mfa_required", "value": "true"}, 204)
+	setPolicy("access.security.mfa_required", "true")
 	// Until the owner turns it on, every ability is refused; the account
 	// page says why and leads to the setup.
 	owner.Send("GET", "/admin/users", nil, "", "text/html", 403)
@@ -255,7 +270,7 @@ func TestTwoFactor(t *testing.T) {
 	if security := owner.Page("/account").Props["security"].(map[string]any); security["two_factor_required"] != true {
 		t.Fatalf("tenant overview = %v", security)
 	}
-	ownerSecret, ownerCodes := enrol(t, owner)
+	ownerSecret, ownerCodes, _ := enrol(t, owner)
 	owner.Send("GET", "/admin/users", nil, "", "text/html", 200)
 	if links := owner.JSON("GET", fmt.Sprintf("/api/admin/users/%d/external-identities", linksMemberID), nil, 200)["data"].([]any); len(links) != 1 {
 		t.Fatal("enrolled administrator cannot read linked identity", links)
@@ -275,7 +290,7 @@ func TestTwoFactor(t *testing.T) {
 	member := featuretest.New(t, app.MakeRoute(), "northwind.example.test")
 	member.Login("member@example.test", password)
 	member.Send("GET", "/dashboard", nil, "", "text/html", 403)
-	_, memberCodes := enrol(t, member)
+	_, memberCodes, _ := enrol(t, member)
 	// Real bridge -> rotated pending session -> existing Access MFA challenge.
 	// The member is ordinary under required SSO; only an external hold may resume.
 	requiredScope, requiredRelease, e := operations.EnterTenant(t.Context(), tenant)
@@ -346,18 +361,29 @@ func TestTwoFactor(t *testing.T) {
 		t.Fatalf("drawer = %v", drawer)
 	}
 	owner.Send("POST", fmt.Sprintf("/admin/users/%d/two-factor/reset", memberID), form(url.Values{}), formType, "", 303)
-	var enabled, events, notices int
-	_ = pool.QueryRow("SELECT COUNT(*) FROM member_users WHERE tenant_id = ? AND id = ? AND mfa_enabled_at IS NOT NULL", tenant, memberID).Scan(&enabled)
-	_ = pool.QueryRow("SELECT COUNT(*) FROM audit_events WHERE tenant_id = ? AND type = 'access.user.two_factor_reset'", tenant).Scan(&events)
-	_ = pool.QueryRow("SELECT COUNT(*) FROM notifications WHERE tenant_id = ? AND user_id = ? AND type = 'access.two_factor_changed'", tenant, memberID).Scan(&notices)
-	if enabled != 0 || events != 1 || notices < 2 {
-		t.Fatalf("after the reset: enabled %d, audit %d, notices %d", enabled, events, notices)
+	var enabled int
+	if err := pool.QueryRow("SELECT COUNT(*) FROM member_users WHERE tenant_id = ? AND id = ? AND mfa_enabled_at IS NOT NULL", tenant, memberID).Scan(&enabled); err != nil {
+		t.Fatal(err)
+	}
+	events := audit.Events(tenant, "access.user.two_factor_reset")
+	notices := notifier.ForRecipient(tenant, uint(memberID), "access.two_factor_changed")
+	deliveryKeys := map[string]bool{}
+	for _, notice := range notices {
+		if notice.DedupeKey != "" {
+			deliveryKeys[notice.DedupeKey] = true
+		}
+	}
+	if enabled != 0 || len(events) != 1 || len(deliveryKeys) < 2 {
+		t.Fatalf("after the reset: enabled %d, audit %d, distinct notices %d", enabled, len(events), len(deliveryKeys))
+	}
+	if events[0].SubjectID != fmt.Sprint(memberID) || events[0].Outcome != corecontracts.AuditSuccess {
+		t.Fatalf("reset audit targeted the wrong member: %+v", events[0])
 	}
 	// By role: only holders of a listed role must use it.
 	var ownerRole string
 	_ = pool.QueryRow("SELECT r.name FROM member_roles r JOIN member_role_user ru ON ru.tenant_id = r.tenant_id AND ru.role_id = r.id JOIN member_users u ON u.tenant_id = ru.tenant_id AND u.id = ru.user_id WHERE u.tenant_id = ? AND u.email = ?", tenant, "owner@example.test").Scan(&ownerRole)
-	owner.JSON("PUT", "/api/settings", map[string]any{"key": "access.security.mfa_required", "value": "false"}, 204)
-	owner.JSON("PUT", "/api/settings", map[string]any{"key": "access.security.mfa_roles", "value": strings.ToUpper(ownerRole) + ", unknown"}, 204)
+	setPolicy("access.security.mfa_required", "false")
+	setPolicy("access.security.mfa_roles", strings.ToUpper(ownerRole)+", unknown")
 	if security := member.Page("/account").Props["security"].(map[string]any); ownerRole == "" || security["two_factor_required"] != false {
 		t.Fatalf("a member without the role must enrol (role %q): %v", ownerRole, security)
 	}
