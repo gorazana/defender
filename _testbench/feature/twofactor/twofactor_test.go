@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"app/bootstrap"
 	accessfixture "app/tests/packages/access/feature/fixture"
 	http "github.com/goravel/framework/contracts/http"
 	corecontracts "github.com/gorazana/core/contracts"
@@ -110,7 +109,7 @@ func TestTwoFactor(t *testing.T) {
 		config.Add(key, value)
 		t.Cleanup(func() { config.Add(key, previous) })
 	}
-	app := bootstrap.Boot()
+	app := accessfixture.Boot(t)
 	accessfixture.InstallLocalisation(t, app)
 	policy := accessfixture.InstallSettings(app)
 	audit := accessfixture.InstallAudit(app)

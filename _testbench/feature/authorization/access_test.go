@@ -16,7 +16,6 @@ import (
 	"strings"
 	"testing"
 
-	"app/bootstrap"
 	accessfixture "app/tests/packages/access/feature/fixture"
 	"context"
 	"errors"
@@ -40,7 +39,7 @@ func TestAuthorizationSeedingRelationsAndBackendLogin(t *testing.T) {
 		config.Add(key, value)
 		t.Cleanup(func() { config.Add(key, previous) })
 	}
-	app := bootstrap.Boot()
+	app := accessfixture.Boot(t)
 	accessfixture.InstallLocalisation(t, app)
 	// These capabilities must resolve with Defender as the only feature module.
 	// Legacy names retain compatibility while the neutral security keys own

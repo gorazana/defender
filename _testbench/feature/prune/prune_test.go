@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"app/bootstrap"
+	accessfixture "app/tests/packages/access/feature/fixture"
 	coreauthz "github.com/gorazana/core/authz"
 	core "github.com/gorazana/core/contracts"
 	"github.com/gorazana/core/facades"
@@ -41,7 +41,7 @@ func TestPrunePermissionsRemovesOneModuleOnly(t *testing.T) {
 		cfg.Add(k, v)
 		t.Cleanup(func() { cfg.Add(k, old) })
 	}
-	app := bootstrap.Boot()
+	app := accessfixture.Boot(t)
 	for _, command := range []string{"migrate", "db:seed"} {
 		if err := app.MakeArtisan().Call(command); err != nil {
 			t.Fatal(command, err)

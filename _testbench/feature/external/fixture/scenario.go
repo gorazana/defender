@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"path/filepath"
-	"app/bootstrap"
+	accessfixture "app/tests/packages/access/feature/fixture"
 	core "github.com/gorazana/core/contracts"
 	"github.com/gorazana/core/facades"
 	"github.com/gorazana/core/http/featuretest"
@@ -65,7 +65,7 @@ func Run(t *testing.T, dsn string) {
 			t.Cleanup(func() { cfg.Add(k, old) })
 		}
 	}
-	app := bootstrap.Boot()
+	app := accessfixture.Boot(t)
 	for _, cmd := range []string{"migrate", "migrate", "db:seed"} {
 		if e := app.MakeArtisan().Call(cmd); e != nil {
 			t.Fatal(e)

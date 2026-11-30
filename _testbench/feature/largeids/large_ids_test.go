@@ -14,7 +14,7 @@ import (
 	"strings"
 	"testing"
 
-	"app/bootstrap"
+	accessfixture "app/tests/packages/access/feature/fixture"
 	"github.com/gorazana/core/facades"
 	"github.com/gorazana/core/http/featuretest"
 	"github.com/gorazana/defender/database/entities"
@@ -34,7 +34,7 @@ func TestRoleIDsAboveTwoToThe53RoundTripExactly(t *testing.T) {
 		config.Add(key, value)
 		t.Cleanup(func() { config.Add(key, previous) })
 	}
-	app := bootstrap.Boot()
+	app := accessfixture.Boot(t)
 	for _, command := range []string{"migrate", "db:seed"} {
 		if err := app.MakeArtisan().Call(command); err != nil {
 			t.Fatal(command, err)

@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"app/bootstrap"
 	accessfixture "app/tests/packages/access/feature/fixture"
 	corecontracts "github.com/gorazana/core/contracts"
 	"github.com/gorazana/core/facades"
@@ -86,7 +85,7 @@ func TestRecoveryAndVerification(t *testing.T) {
 		config.Add(key, value)
 		t.Cleanup(func() { config.Add(key, previous) })
 	}
-	app := bootstrap.Boot()
+	app := accessfixture.Boot(t)
 	accessfixture.InstallLocalisation(t, app)
 	accessfixture.InstallMail(app)
 	for _, command := range []string{"migrate", "db:seed"} {

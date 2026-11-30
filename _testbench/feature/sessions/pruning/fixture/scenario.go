@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"app/bootstrap"
+	accessfixture "app/tests/packages/access/feature/fixture"
 	corecontracts "github.com/gorazana/core/contracts"
 	coredatabase "github.com/gorazana/core/database"
 	"github.com/gorazana/core/facades"
@@ -72,7 +72,7 @@ type World struct {
 // Boot migrates and seeds the configured store and creates two tenants.
 func Boot(t *testing.T) World {
 	t.Helper()
-	app := bootstrap.Boot()
+	app := accessfixture.Boot(t)
 	for _, cmd := range []string{"migrate", "db:seed"} {
 		if err := app.MakeArtisan().Call(cmd); err != nil {
 			t.Fatal(cmd, err)

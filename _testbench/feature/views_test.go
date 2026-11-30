@@ -14,7 +14,6 @@ import (
 	"strings"
 	"testing"
 
-	"app/bootstrap"
 	accessfixture "app/tests/packages/access/feature/fixture"
 	"github.com/gorazana/core/facades"
 	"github.com/gorazana/core/http/featuretest"
@@ -75,7 +74,7 @@ func TestAuthViewsAreRegisteredWithGoravel(t *testing.T) {
 		t.Cleanup(func() { config.Add(key, previous) })
 	}
 	syntheticBuild := featuretest.ViteBuild(t)
-	app := bootstrap.Boot()
+	app := accessfixture.Boot(t)
 	accessfixture.InstallLocalisation(t, app)
 	if config.GetBool("access.registration_enabled") {
 		t.Fatal("registration enabled by default")
