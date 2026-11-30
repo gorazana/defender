@@ -4,6 +4,9 @@ on: [push, pull_request]
 permissions:
   contents: read
 
+env:
+  CORE_CANDIDATE: ea507eb4e183358993f79d1a7eb0c15371611990
+
 jobs:
   testbench:
     runs-on: ubuntu-latest
@@ -37,7 +40,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: gorazana/tenancy
-          ref: v0.2.0
+          ref: 06a3fd2c9f545eec733a1e0eac2fb164bafd93fd
           path: tenancy
           token: ${{ secrets.GORAZANA_CI_TOKEN || secrets.GORAZANA_READ_TOKEN }}
           persist-credentials: false
@@ -45,7 +48,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: gorazana/core
-          ref: v0.4.0
+          ref: ${{ env.CORE_CANDIDATE }}
           path: core
           token: ${{ secrets.GORAZANA_CI_TOKEN || secrets.GORAZANA_READ_TOKEN }}
           persist-credentials: false
@@ -68,22 +71,27 @@ jobs:
       - name: Verify the native Testbench commands
         working-directory: core
         run: go test -count=1 ./testbench ./internal/appinit
-      - run: go run github.com/gorazana/core/cmd/gorazana@v0.4.0 testbench init --core ./core
+      - name: Build the checked-out Core CLI
+        working-directory: core
+        run: go build -o ../gorazana ./cmd/gorazana
+      - run: ./gorazana testbench init --core ./core
       - name: Install Defender without Tenancy
         if: matrix.profile == 'landlord'
-        run: go run github.com/gorazana/core/cmd/gorazana@v0.4.0 testbench add defender
+        run: ./gorazana testbench add defender
       - name: Install Defender with Tenancy
         if: matrix.profile == 'tenancy'
-        run: go run github.com/gorazana/core/cmd/gorazana@v0.4.0 testbench add tenancy defender
+        run: ./gorazana testbench add tenancy defender
       - name: Run the complete combined package gate
         if: matrix.profile == 'tenancy'
-        run: go run github.com/gorazana/core/cmd/gorazana@v0.4.0 testbench test defender
+        run: ./gorazana testbench test defender
       - name: Prepare landlord-only feature fixtures
         if: matrix.profile == 'landlord'
         run: |
           mkdir -p .testbench/app/tests/packages/access
           cp -R defender/_testbench/feature .testbench/app/tests/packages/access/
       - name: Verify landlord sign-in and account administration
+        env:
+          GORAZANA_TESTBENCH: '1'
         if: matrix.profile == 'landlord'
         working-directory: .testbench/app
         run: |
@@ -98,6 +106,8 @@ jobs:
         working-directory: .testbench/app
         run: npx playwright install --with-deps chromium
       - name: Seed an isolated smoke-test account
+        env:
+          GORAZANA_TESTBENCH: '1'
         working-directory: .testbench/app
         run: |
           test_password="$(openssl rand -base64 30)"
@@ -109,7 +119,7 @@ jobs:
         env:
           TENANT_LANDLORD_DOMAINS: 127.0.0.1,localhost
         run: |
-          setsid go run github.com/gorazana/core/cmd/gorazana@v0.4.0 testbench serve > testbench-serve.log 2>&1 &
+          setsid ./gorazana testbench serve > testbench-serve.log 2>&1 &
           serve_pid=$!
           trap 'kill -- -"$serve_pid" 2>/dev/null || true' EXIT
           python3 - <<'PY'
@@ -138,3 +148,58 @@ jobs:
         if: failure()
         run: test ! -f testbench-serve.log || tail -n 100 testbench-serve.log
 
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      GOPRIVATE: github.com/gorazana/*
+      GH_TOKEN: ${{ secrets.GORAZANA_CI_TOKEN || secrets.GORAZANA_READ_TOKEN }}
+      GIT_TERMINAL_PROMPT: '0'
+      GOWORK: 'off'
+      GOTOOLCHAIN: local
+      GOMAXPROCS: '2'
+      GOFLAGS: '-p=2'
+    steps:
+      - name: Configure private Go module access
+        shell: pwsh
+        run: |
+          if (-not $env:GH_TOKEN) { throw 'Set GORAZANA_CI_TOKEN or GORAZANA_READ_TOKEN with read access to the private Gorazana dependencies.' }
+          gh auth setup-git --hostname github.com
+      - name: Check out this package
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: defender
+          persist-credentials: false
+      - name: Check out the candidate Core CLI
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: gorazana/core
+          ref: ${{ env.CORE_CANDIDATE }}
+          path: core
+          token: ${{ secrets.GORAZANA_CI_TOKEN || secrets.GORAZANA_READ_TOKEN }}
+          persist-credentials: false
+      - name: Check out Tenancy for the combined feature suite
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: gorazana/tenancy
+          ref: 06a3fd2c9f545eec733a1e0eac2fb164bafd93fd
+          path: tenancy
+          token: ${{ secrets.GORAZANA_CI_TOKEN || secrets.GORAZANA_READ_TOKEN }}
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version: '1.26.11'
+          cache-dependency-path: |
+            core/go.sum
+            defender/go.sum
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Install type generator
+        run: go install github.com/gzuidhof/tygo@v0.2.21
+      - name: Run the Windows package test bench
+        shell: pwsh
+        run: ./core/.github/scripts/verify-windows.ps1 -Core ./core -Package ./defender -WithPackage ./tenancy
+      - name: Verify real sign-in with Defender alone
+        shell: pwsh
+        run: ./defender/.github/scripts/verify-windows-login.ps1
