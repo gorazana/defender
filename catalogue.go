@@ -9,7 +9,7 @@ import (
 func catalogueMetadata() module.CatalogueMetadata {
 	return module.CatalogueMetadata{
 		Area:         "identity",
-		Version:      "0.1.0",
+		Version:      "0.2.0",
 		Starter:      ">=1.0.0",
 		DefaultGroup: "identity",
 		Summary:      "Landlord and tenant sign-in, account security, roles and permissions.",
@@ -127,6 +127,9 @@ func catalogueMetadata() module.CatalogueMetadata {
 			corecontracts.SettingsReaderBinding,
 			corecontracts.SignInOptionsBinding,
 			corecontracts.SupportSessionsBinding,
+			corecontracts.TenantDatabaseProviderBinding,
+			corecontracts.TenantOperationsBinding,
+			corecontracts.TenantURLsBinding,
 		},
 		Retainable: true,
 	}

@@ -40,3 +40,40 @@ func TestLandlordAccountsFindsActiveAccountsOnly(t *testing.T) {
 		}
 	}
 }
+
+func TestLandlordAccountDirectoryFailsClosedWithoutBatchCapability(t *testing.T) {
+	accounts := LandlordAccounts{Users: usersByEmail{
+		"active@example.test": {Base: coredomain.Base{ID: 7}, Status: domain.StatusActive},
+	}}
+	if got, err := accounts.LandlordAccountsByID(context.Background(), []uint{7}); !errors.Is(err, corecontracts.ErrUnavailable) || len(got) != 0 {
+		t.Fatalf("unsupported directory = %#v, %v", got, err)
+	}
+	if id, err := accounts.LandlordUserID(context.Background(), "active@example.test"); err != nil || id != 7 {
+		t.Fatalf("existing owner lookup = %d, %v", id, err)
+	}
+}
+
+type batchLandlordUsers struct {
+	usersByEmail
+	result map[uint]corecontracts.LandlordAccount
+	err    error
+	calls  int
+}
+
+func (u *batchLandlordUsers) LandlordAccountsByID(context.Context, []uint) (map[uint]corecontracts.LandlordAccount, error) {
+	u.calls++
+	return u.result, u.err
+}
+
+func TestLandlordAccountDirectoryUsesBatchCapability(t *testing.T) {
+	users := &batchLandlordUsers{result: map[uint]corecontracts.LandlordAccount{7: {ID: 7, Name: "Operator", Status: domain.StatusActive}}}
+	accounts := LandlordAccounts{Users: users}
+	got, err := accounts.LandlordAccountsByID(context.Background(), []uint{7})
+	if err != nil || len(got) != 1 || got[7].Name != "Operator" || users.calls != 1 {
+		t.Fatalf("batch = %#v, %v, calls %d", got, err, users.calls)
+	}
+	users.err = errors.New("batch storage unavailable")
+	if got, err := accounts.LandlordAccountsByID(context.Background(), []uint{7}); !errors.Is(err, users.err) || len(got) != 0 {
+		t.Fatalf("batch failure = %#v, %v", got, err)
+	}
+}

@@ -2,17 +2,18 @@
 
 Standalone Go package `github.com/gorazana/defender`, extracted from
 `elcomware/enterprise-starter` main at `d1e7d9d1d755615f44a76e916f890f6414802610`.
-The module key remains `access`; the package version is `0.1.0`.
-Core is pinned to `v0.1.0`, the main commit `48e9d7141283964807f0ce26586fb1c9eb9bd882`.
+The module key remains `access`; the package version is `0.2.0`.
+Core is pinned to `v0.4.0`. Defender works by itself for landlord sign-in,
+accounts, roles and permissions. Tenancy is an optional companion package.
 
 The following guide describes the module inside a consuming application.
 Run application commands such as `go run . artisan ...` from that application's
-root (for development, `testbench/app`), rather than from this package.
+root (for development, `.testbench/app`), rather than from this package.
 
 # Access
 
 Accounts, sign-in, sessions, roles, permissions and user administration for
-the landlord and for every tenant.
+the landlord and, when Tenancy is installed, every tenant.
 
 ## Contents
 
@@ -59,9 +60,14 @@ Set the initial administrator in `.env`, then migrate and seed:
 
 go run . artisan migrate                # users, roles, permissions, pivots, sessions, tokens
 go run . artisan db:seed                # catalogue, roles, then the seed account
+npm run dev
+```
+
+When the application also installs Tenancy, prepare its account stores:
+
+```bash
 go run . artisan tenant:migrate --all   # member_* tables in shared storage and every tenant
 go run . artisan tenant:permissions --all --grant-owner
-npm run dev
 ```
 
 Open `/login` and sign in with the seed account. An account holding
@@ -151,6 +157,11 @@ fixtures.
   not duplicate them.
 
 ### Landlord and tenant accounts
+
+The landlord flows require only Core and Defender. Installing Tenancy adds
+tenant routing and scoped stores; Defender imports no Tenancy package and
+declares its database, operation and URL capabilities as optional bindings.
+Account storage and the `access.*` permission catalogue remain owned by Defender.
 
 | | Landlord | Tenant |
 | --- | --- | --- |
@@ -932,15 +943,30 @@ singletons:
 | `core/contracts.PermissionChecker` | `security.permission_checker` | `security.SupportChecker` over the authorization repository |
 | `core/contracts.CurrentIdentity` | `security.current_identity` | The session adapter |
 | `core/contracts.WorkspaceActors` | `workspace.actors` | `security.SupportActors` over `repositories.WorkspaceActors`; also implements `WorkspaceActorNames` (batch names of active accounts, read through `ActorNames`) and `WorkspaceActorsByEmail` (`FindEachByEmail`, read through `ActorsByEmail`) |
-| `core/contracts.TenantAccounts` | `access.tenant_accounts` | `security.TenantAccounts` |
-| `core/contracts.LandlordAccounts` | `access.landlord_accounts` | `security.LandlordAccounts` |
-| `core/contracts.TenantPermissionInstaller` | `access.member_permissions` | `documents.MemberPermissions` |
+| `core/contracts.TenantAccounts` | `security.tenant_accounts` | `security.TenantAccounts` |
+| `core/contracts.LandlordAccounts`, `core/contracts.LandlordAccountDirectory` | `security.landlord_accounts` | `security.LandlordAccounts` |
+| `core/contracts.TenantPermissionInstaller` | `security.tenant_permissions` | `documents.MemberPermissions` |
 | `core/contracts.PermissionDirectory` | `access.permission_directory` | `repositories.PermissionDirectory` |
 | `core/contracts.ExternalIdentities` | `access.external_identities` | `security.ExternalBridge` |
 | API permission catalogue | `access.api_permission_catalogue` | `security.NewAPIGrantCatalogue()` |
 | HTTP controller | `access.controller` | Register, login, logout, current user, change password, recovery, devices, two-step verification |
 | Admin controller | `access.admin_controller` | User, role and permission administration |
 
+- The neutral `security.*` keys are the authoritative provider contracts.
+  `access.landlord_accounts`, `access.tenant_accounts` and
+  `access.member_permissions` remain compatibility aliases to the same
+  instances for applications upgrading from v0.1. New consumers use the
+  constants in `core/contracts`.
+- `LandlordAccounts.LandlordUserID` finds active accounts for owner selection.
+  The additional `LandlordAccountDirectory.LandlordAccountsByID` capability
+  reads ID, name, email and status in batches of 500 IDs, always from the
+  landlord store even if the context has a tenant scope. Missing, deleted
+  and zero IDs are omitted. Inactive and invited accounts retain their
+  explicit status; legacy empty statuses become `active`. Errors return no
+  partial result, and password or grant columns are never selected. A
+  custom user repository must implement this additional batch capability;
+  otherwise directory reads return `core/contracts.ErrUnavailable` while
+  existing owner-email lookup remains available.
 - `FindEachByEmail` answers like `FindByEmail` for many addresses: it reads
   the realm's accounts in one statement per 500 addresses, selecting only
   ID, name, email and status. An address matches only the whole stored
@@ -988,9 +1014,9 @@ registers them with `module.Routes`; `bootstrap/app.go` installs them through
 Add `routes/grpc.go::Grpc()` only when the module implements gRPC services,
 and register them explicitly; there is no placeholder service.
 
-The central `core/http/pipeline` order is tenancy domain resolution, session
-start, then CSRF. Access's `access.password_change` middleware runs after the
-session; handlers and Gate checks run after the pipeline.
+The central `core/http/pipeline` starts sessions before CSRF. When Tenancy is
+installed, its domain resolution runs first. Access's `access.password_change`
+middleware runs after the session; handlers and Gate checks run after the pipeline.
 
 ### Test factories
 
@@ -1030,7 +1056,7 @@ contract semantics.
 
 ## Testing
 
-Use Go 1.26.11, Node 22 and the existing Gorazana Testbench script. Configure
+Use Go 1.26.11, Node 22 and Core's native `gorazana testbench` commands. Configure
 Git authentication and `GOPRIVATE=github.com/gorazana/*` for these private repositories.
 
 From this package directory:
@@ -1039,27 +1065,34 @@ From this package directory:
 go test -count=1 ./...
 ```
 
-With sibling checkouts named `core`, `testbench`, `tenancy` and `defender`, run
-from their parent directory:
+With sibling checkouts named `core`, `tenancy` and `defender`, run from their
+parent directory:
 
 ```bash
-(cd testbench && ./testbench init --core ../core)
-./testbench/testbench add ./tenancy ./defender
-./testbench/testbench test ./defender
-./testbench/testbench serve
+go run github.com/gorazana/core/cmd/gorazana@v0.4.0 testbench init --core ./core
+go run github.com/gorazana/core/cmd/gorazana@v0.4.0 testbench add ./tenancy ./defender
+go run github.com/gorazana/core/cmd/gorazana@v0.4.0 testbench test ./defender
+go run github.com/gorazana/core/cmd/gorazana@v0.4.0 testbench serve
 ```
 
-The script runs Go vet, standalone package tests, the application feature tests
+The native command runs Go vet, standalone package tests, the application feature tests
 in `_testbench/`, and this package's Vitest suite. `serve` performs the production
 frontend build and serves the application at `http://127.0.0.1:3000`; `/login`
 is supplied by Defender. Go resolves each original checkout through an app-local
-`replace`; discovery and frontend tooling use refreshed ordinary-file snapshots.
+`replace`; discovery and frontend tooling use the linked package checkout.
 Package `go.mod` files contain no local replacement paths.
 
 Feature tests use temporary databases and session stores. Test-only adapters
 provide optional external contracts without installing the unrelated starter
 modules. The authentication, tenant isolation and transfer operations still run
 against the real Defender, Tenancy and Core implementation.
+
+The landlord-only gate initializes a second disposable app and adds only
+Defender. It runs the views, authorization, administration, route URL and large
+ID fixtures, covering sign-in, sessions, the account page, users, roles and permissions
+without Tenancy. The administration fixture checks launcher overflow and
+ordering in both configurations. Tenant feature scenarios run in the full
+combined gate; they are not replaced by the landlord-only checks.
 
 The PostgreSQL feature variants are opt-in through `SSO_TEST_POSTGRES_DSN`,
 `RECOVERY_TEST_POSTGRES_DSN` and `SESSIONS_TEST_POSTGRES_DSN`, each pointing to a
@@ -1069,10 +1102,12 @@ Browser specs live in `tests/e2e/`; run them from a configured consuming app.
 
 ### GitHub Actions
 
-The workflow checks out the companion package and Testbench, initializes Core
-`v0.1.0`, and runs the same script gates. Configure the repository or organization
-secret `GORAZANA_READ_TOKEN` with read access to `gorazana/core`,
-`gorazana/testbench`, `gorazana/defender` and `gorazana/tenancy`. The default
+The workflow uses Core `v0.4.0` and a two-entry matrix: Defender alone, and
+Defender with Tenancy `v0.2.0`. Both run standalone package tests and a
+production login smoke check; the combined entry also runs the entire native
+Testbench gate. Configure the repository or organization secret
+`GORAZANA_CI_TOKEN` (or `GORAZANA_READ_TOKEN`) with read access to
+`gorazana/core`, `gorazana/defender` and `gorazana/tenancy`. The default
 per-repository Actions token cannot fetch these private sibling repositories.
 The workflow reports a missing credential as a failure before running its gates.
 
@@ -1087,9 +1122,10 @@ The workflow reports a missing credential as a failure before running its gates.
   basis; concurrent provider administration may still leave only break-glass
   sign-in. Required SSO does not replace operational ownership of the
   break-glass password and recovery codes.
-- Folder, provider, bindings, migration and seeder signatures and the
-  permission owner are all named `access`. Reset and reseed development
-  databases created before that name.
+- The module key, private bindings, migration and seeder signatures and the
+  permission owner retain the `access` name. Public identity contracts use
+  `security.*`; upgrading those bindings does not rename existing tables or
+  permissions.
 
 <!-- starter-only -->
 - Acceptance of real browser-history behaviour after logout is still tracked

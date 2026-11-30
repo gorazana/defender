@@ -215,10 +215,19 @@ func TestWorkspaceAndUserAdministration(t *testing.T) {
 	app := bootstrap.Boot()
 	accessfixture.InstallLocalisation(t, app)
 	audit := accessfixture.InstallAudit(app)
-	// Synthetic placeholders exercise overflow beyond six tiles with only Access and Tenancy.
-	if registry, err := app.Make(corecontracts.WorkspaceRegistryBinding); err != nil {
-		t.Fatal(err)
-	} else if err := registry.(*workspace.Registry).Reserve(
+	registry, registryErr := app.Make(corecontracts.WorkspaceRegistryBinding)
+	if registryErr != nil {
+		t.Fatal(registryErr)
+	}
+	launcher := registry.(*workspace.Registry)
+	hasTenancy := false
+	for _, registered := range launcher.Apps() {
+		if registered.Key == "tenancy" {
+			hasTenancy = true
+		}
+	}
+	// Synthetic placeholders exercise overflow even in a landlord-only app.
+	if err := launcher.Reserve(
 		corecontracts.WorkspaceApp{
 			Key: "logistics", Name: "Logistics", Icon: "dashboard", Group: workspace.GroupWork, Order: 10,
 			Description: "Planned logistics.", Highlights: []string{"Delivery routes and stops"},
@@ -227,6 +236,7 @@ func TestWorkspaceAndUserAdministration(t *testing.T) {
 		corecontracts.WorkspaceApp{Key: "overflow-beta", Name: "Overflow Beta", Icon: "dashboard", Group: workspace.GroupWork, Order: 101},
 		corecontracts.WorkspaceApp{Key: "overflow-gamma", Name: "Overflow Gamma", Icon: "dashboard", Group: workspace.GroupWork, Order: 102},
 		corecontracts.WorkspaceApp{Key: "overflow-delta", Name: "Overflow Delta", Icon: "dashboard", Group: workspace.GroupWork, Order: 103},
+		corecontracts.WorkspaceApp{Key: "overflow-epsilon", Name: "Overflow Epsilon", Icon: "dashboard", Group: workspace.GroupWork, Order: 104},
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -431,8 +441,23 @@ func TestWorkspaceAndUserAdministration(t *testing.T) {
 			Metrics []map[string]any `json:"metrics"`
 		} `json:"data"`
 	}
-	if response.StatusCode != http.StatusOK || json.Unmarshal([]byte(jsonHome), &payload) != nil || len(payload.Data.Metrics) != 5 {
+	expectedMetrics := 4 // Users, active accounts, roles and permissions.
+	if hasTenancy {
+		expectedMetrics++
+	}
+	if response.StatusCode != http.StatusOK || json.Unmarshal([]byte(jsonHome), &payload) != nil || len(payload.Data.Metrics) != expectedMetrics {
 		t.Fatalf("JSON home metrics = %d %s", response.StatusCode, jsonHome)
+	}
+	metricPaths := map[string]bool{}
+	for _, metric := range payload.Data.Metrics {
+		if href, ok := metric["href"].(string); ok {
+			metricPaths[href] = true
+		}
+	}
+	for _, href := range []string{"/admin/users", "/admin/users?status=active", "/admin/roles", "/admin/permissions"} {
+		if !metricPaths[href] {
+			t.Fatalf("JSON home is missing Defender metric %s: %s", href, jsonHome)
+		}
 	}
 
 	// A limited role: workspace access and read-only user directory.
@@ -838,22 +863,27 @@ func TestWorkspaceAndUserAdministration(t *testing.T) {
 	if settingsMap["columns"] != float64(5) || settingsMap["tileSize"] != "large" || settingsMap["density"] != "compact" {
 		t.Fatalf("workspace settings were not applied: %v", settingsMap)
 	}
-	// Save the two registered apps in the reverse of their default order.
-	expect(t, admin.post("/workspace/arrange", url.Values{"order[]": {"access", "tenancy"}}), http.StatusSeeOther, "/dashboard?arrange=1")
+	// Reverse the default order with Tenancy when installed; the landlord-only
+	// app exercises the same ordering behavior against the logistics fixture.
+	comparisonApp := "logistics"
+	if hasTenancy {
+		comparisonApp = "tenancy"
+	}
+	expect(t, admin.post("/workspace/arrange", url.Values{"order[]": {"access", comparisonApp}}), http.StatusSeeOther, "/dashboard?arrange=1")
 	arrangePage := admin.visit("/dashboard?arrange=1")
 	arrangeTiles, _ := arrangePage.Props["tiles"].([]any)
-	accessIdx, tenancyIdx := -1, -1
+	accessIdx, comparisonIdx := -1, -1
 	for idx, tile := range arrangeTiles {
 		tm, _ := tile.(map[string]any)
 		if tm["key"] == "access" {
 			accessIdx = idx
 		}
-		if tm["key"] == "tenancy" {
-			tenancyIdx = idx
+		if tm["key"] == comparisonApp {
+			comparisonIdx = idx
 		}
 	}
-	if accessIdx == -1 || tenancyIdx == -1 || accessIdx > tenancyIdx {
-		t.Fatalf("launcher order was not saved: access=%d, tenancy=%d", accessIdx, tenancyIdx)
+	if accessIdx == -1 || comparisonIdx == -1 || accessIdx > comparisonIdx {
+		t.Fatalf("launcher order was not saved: access=%d, %s=%d", accessIdx, comparisonApp, comparisonIdx)
 	}
 	expect(t, admin.post("/workspace/theme", url.Values{"theme": {"dark"}, "return": {"/admin/users"}}), http.StatusSeeOther, "/admin/users")
 	themePage := admin.visit("/admin/users")

@@ -8,6 +8,10 @@ jobs:
   testbench:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [landlord, tenancy]
     env:
       GOPRIVATE: github.com/gorazana/*
       GH_TOKEN: ${{ secrets.GORAZANA_CI_TOKEN || secrets.GORAZANA_READ_TOKEN }}
@@ -26,21 +30,22 @@ jobs:
       - name: Check out this package
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          path: ${{ github.event.repository.name }}
+          path: defender
           persist-credentials: false
-      - name: Check out the companion package
+      - name: Check out optional Tenancy
+        if: matrix.profile == 'tenancy'
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          repository: gorazana/${{ github.event.repository.name == 'defender' && 'tenancy' || 'defender' }}
-          ref: main
-          path: ${{ github.event.repository.name == 'defender' && 'tenancy' || 'defender' }}
+          repository: gorazana/tenancy
+          ref: v0.2.0
+          path: tenancy
           token: ${{ secrets.GORAZANA_CI_TOKEN || secrets.GORAZANA_READ_TOKEN }}
           persist-credentials: false
       - name: Check out core
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: gorazana/core
-          ref: cc42ed116b326fb1ab830a58f6cf5b772a4521f1
+          ref: v0.4.0
           path: core
           token: ${{ secrets.GORAZANA_CI_TOKEN || secrets.GORAZANA_READ_TOKEN }}
           persist-credentials: false
@@ -58,15 +63,37 @@ jobs:
           node-version: '22'
       - run: go install github.com/gzuidhof/tygo@v0.2.21
       - name: Test the package independently
-        working-directory: ${{ github.event.repository.name }}
+        working-directory: defender
         run: go test -count=1 ./...
       - name: Verify the native Testbench commands
         working-directory: core
         run: go test -count=1 ./testbench ./internal/appinit
-      - run: go run github.com/gorazana/core/cmd/gorazana@cc42ed116b326fb1ab830a58f6cf5b772a4521f1 testbench init --core ./core
-      - run: go run github.com/gorazana/core/cmd/gorazana@cc42ed116b326fb1ab830a58f6cf5b772a4521f1 testbench add tenancy defender
-      - name: Run package gates before serving
-        run: go run github.com/gorazana/core/cmd/gorazana@cc42ed116b326fb1ab830a58f6cf5b772a4521f1 testbench test '${{ github.event.repository.name }}'
+      - run: go run github.com/gorazana/core/cmd/gorazana@v0.4.0 testbench init --core ./core
+      - name: Install Defender without Tenancy
+        if: matrix.profile == 'landlord'
+        run: go run github.com/gorazana/core/cmd/gorazana@v0.4.0 testbench add defender
+      - name: Install Defender with Tenancy
+        if: matrix.profile == 'tenancy'
+        run: go run github.com/gorazana/core/cmd/gorazana@v0.4.0 testbench add tenancy defender
+      - name: Run the complete combined package gate
+        if: matrix.profile == 'tenancy'
+        run: go run github.com/gorazana/core/cmd/gorazana@v0.4.0 testbench test defender
+      - name: Prepare landlord-only feature fixtures
+        if: matrix.profile == 'landlord'
+        run: |
+          mkdir -p .testbench/app/tests/packages/access
+          cp -R defender/_testbench/feature .testbench/app/tests/packages/access/
+      - name: Verify landlord sign-in and account administration
+        if: matrix.profile == 'landlord'
+        working-directory: .testbench/app
+        run: |
+          npm run build
+          go vet github.com/gorazana/defender/...
+          go test -count=1 ./tests/packages/access/feature ./tests/packages/access/feature/authorization ./tests/packages/access/feature/administration ./tests/packages/access/feature/routeurls ./tests/packages/access/feature/largeids
+          npx vitest run modules/identity/access --maxWorkers=2 --minWorkers=1
+      - name: Verify page conventions
+        working-directory: .testbench/app
+        run: npm run lint
       - name: Install the smoke-test browser
         working-directory: .testbench/app
         run: npx playwright install --with-deps chromium
@@ -82,7 +109,7 @@ jobs:
         env:
           TENANT_LANDLORD_DOMAINS: 127.0.0.1,localhost
         run: |
-          setsid go run github.com/gorazana/core/cmd/gorazana@cc42ed116b326fb1ab830a58f6cf5b772a4521f1 testbench serve > testbench-serve.log 2>&1 &
+          setsid go run github.com/gorazana/core/cmd/gorazana@v0.4.0 testbench serve > testbench-serve.log 2>&1 &
           serve_pid=$!
           trap 'kill -- -"$serve_pid" 2>/dev/null || true' EXIT
           python3 - <<'PY'

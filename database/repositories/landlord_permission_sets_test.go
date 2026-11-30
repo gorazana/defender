@@ -362,7 +362,7 @@ var grantWriters = []string{
 // must be listed here or defer grantsChanged.
 var grantNeutral = []string{
 	"Count", "FindByIDs", "Get", "List", "Members", "NameTaken", "Credential", "EmailExists", "EmailTaken",
-	"FindByEmail", "FindByID", "GetMany", "PasswordChangeRequired", "Recent", "Search",
+	"FindByEmail", "FindByID", "GetMany", "LandlordAccountsByID", "PasswordChangeRequired", "Recent", "Search",
 	// Sign-in time and a same-password rehash change no grant, status or existence.
 	"RecordSignIn", "RehashPassword",
 }
