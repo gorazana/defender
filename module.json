@@ -2,7 +2,11 @@
   "schema": 1,
   "key": "access",
   "area": "identity",
-  "version": "0.2.0",
+  "version": "0.3.0",
+  "core": "^0.5 || ^0.6",
+  "facades": {
+    "Accounts": "security.landlord_accounts"
+  },
   "title": "Access",
   "summary": "Landlord and tenant sign-in, account security, roles and permissions.",
   "defaultGroup": "identity",

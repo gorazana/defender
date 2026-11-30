@@ -1,6 +1,7 @@
 package defender
 
 import (
+	"bytes"
 	"embed"
 	"io/fs"
 
@@ -18,12 +19,19 @@ import (
 //go:embed resources/lang/*.json
 var lang embed.FS
 
+//go:embed module.json
+var packageManifest []byte
+
+type packageDescriptor struct{ module.Definition }
+
+func (packageDescriptor) PackageManifestData() []byte { return bytes.Clone(packageManifest) }
+
 func Module() module.Module {
 	catalogue, err := fs.Sub(lang, "resources/lang")
 	if err != nil {
 		panic(err)
 	}
-	return module.Definition{
+	definition := module.Definition{
 		Key: "access", Catalogue: catalogueMetadata(), ConfigureFramework: config.Register,
 		SensitiveContextKeys: security.LogContextKeys(),
 		BodyLimits:           map[string]int64{"POST /account/avatar": domain.MaxAvatarBytes + (64 << 10)},
@@ -39,4 +47,5 @@ func Module() module.Module {
 			&providers.AccessPrivacyProvider{},
 		},
 	}
+	return packageDescriptor{definition}
 }

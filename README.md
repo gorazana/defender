@@ -2,8 +2,8 @@
 
 Standalone Go package `github.com/gorazana/defender`, extracted from
 `elcomware/enterprise-starter` main at `d1e7d9d1d755615f44a76e916f890f6414802610`.
-The module key remains `access`; the package version is `0.2.0`.
-Core is pinned to `v0.4.0`. Defender works by itself for landlord sign-in,
+The module key remains `access`; the package version is `0.3.0`.
+The Go module pins Core `v0.5.0` and supports the 0.5 and 0.6 runtime lines. Use a v0.6-compatible Gorazana CLI to read the package manifest. Defender works by itself for landlord sign-in,
 accounts, roles and permissions. Tenancy is an optional companion package.
 
 The following guide describes the module inside a consuming application.
@@ -14,6 +14,10 @@ root (for development, `.testbench/app`), rather than from this package.
 
 Accounts, sign-in, sessions, roles, permissions and user administration for
 the landlord and, when Tenancy is installed, every tenant.
+
+## Go facade
+
+Import `github.com/gorazana/defender/facades` and call `facades.Accounts()` in a booted app. The accessor resolves `security.landlord_accounts` and returns the `contracts.LandlordAccounts` lookup interface and an error.
 
 ## Contents
 
@@ -1069,10 +1073,10 @@ With sibling checkouts named `core`, `tenancy` and `defender`, run from their
 parent directory:
 
 ```bash
-go run github.com/gorazana/core/cmd/gorazana@v0.4.0 testbench init --core ./core
-go run github.com/gorazana/core/cmd/gorazana@v0.4.0 testbench add ./tenancy ./defender
-go run github.com/gorazana/core/cmd/gorazana@v0.4.0 testbench test ./defender
-go run github.com/gorazana/core/cmd/gorazana@v0.4.0 testbench serve
+go run github.com/gorazana/core/cmd/gorazana@v0.6.0 testbench init --core ./core
+go run github.com/gorazana/core/cmd/gorazana@v0.6.0 testbench add ./tenancy ./defender
+go run github.com/gorazana/core/cmd/gorazana@v0.6.0 testbench test ./defender
+go run github.com/gorazana/core/cmd/gorazana@v0.6.0 testbench serve
 ```
 
 The native command runs Go vet, standalone package tests, the application feature tests
@@ -1102,8 +1106,8 @@ Browser specs live in `tests/e2e/`; run them from a configured consuming app.
 
 ### GitHub Actions
 
-The workflow uses Core `v0.4.0` and a two-entry matrix: Defender alone, and
-Defender with Tenancy `v0.2.0`. Both run standalone package tests and a
+The workflow uses Core `v0.6.0` and a two-entry matrix: Defender alone, and
+Defender with Tenancy `v0.3.0`. Both run standalone package tests and a
 production login smoke check; the combined entry also runs the entire native
 Testbench gate. Configure the repository or organization secret
 `GORAZANA_CI_TOKEN` (or `GORAZANA_READ_TOKEN`) with read access to
