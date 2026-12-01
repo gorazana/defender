@@ -16,7 +16,7 @@ jobs:
       matrix:
         profile: [landlord, tenancy]
     env:
-      GOPRIVATE: github.com/gorazana/*
+      GOPRIVATE: ${{ github.event.repository.private && 'github.com/gorazana/*' || '' }}
       GH_TOKEN: ${{ secrets.GORAZANA_CI_TOKEN || secrets.GORAZANA_READ_TOKEN }}
       GIT_TERMINAL_PROMPT: '0'
       GOWORK: 'off'
@@ -25,6 +25,7 @@ jobs:
       TESTBENCH_APP: .testbench/app
     steps:
       - name: Check private repository access is configured
+        if: github.event.repository.private
         run: |
           if [ -z "$GH_TOKEN" ]; then
             echo '::error::Set GORAZANA_CI_TOKEN or GORAZANA_READ_TOKEN as a repository secret with read access to core, defender and tenancy.'
@@ -42,7 +43,7 @@ jobs:
           repository: gorazana/tenancy
           ref: 06a3fd2c9f545eec733a1e0eac2fb164bafd93fd
           path: tenancy
-          token: ${{ secrets.GORAZANA_CI_TOKEN || secrets.GORAZANA_READ_TOKEN }}
+          token: ${{ secrets.GORAZANA_CI_TOKEN || secrets.GORAZANA_READ_TOKEN || github.token }}
           persist-credentials: false
       - name: Check out core
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -50,9 +51,10 @@ jobs:
           repository: gorazana/core
           ref: ${{ env.CORE_CANDIDATE }}
           path: core
-          token: ${{ secrets.GORAZANA_CI_TOKEN || secrets.GORAZANA_READ_TOKEN }}
+          token: ${{ secrets.GORAZANA_CI_TOKEN || secrets.GORAZANA_READ_TOKEN || github.token }}
           persist-credentials: false
       - name: Configure private Go module access
+        if: github.event.repository.private
         run: gh auth setup-git --hostname github.com
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
         with:
@@ -152,7 +154,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 90
     env:
-      GOPRIVATE: github.com/gorazana/*
+      GOPRIVATE: ${{ github.event.repository.private && 'github.com/gorazana/*' || '' }}
       GH_TOKEN: ${{ secrets.GORAZANA_CI_TOKEN || secrets.GORAZANA_READ_TOKEN }}
       GIT_TERMINAL_PROMPT: '0'
       GOWORK: 'off'
@@ -161,6 +163,7 @@ jobs:
       GOFLAGS: '-p=2'
     steps:
       - name: Configure private Go module access
+        if: github.event.repository.private
         shell: pwsh
         run: |
           if (-not $env:GH_TOKEN) { throw 'Set GORAZANA_CI_TOKEN or GORAZANA_READ_TOKEN with read access to the private Gorazana dependencies.' }
@@ -176,7 +179,7 @@ jobs:
           repository: gorazana/core
           ref: ${{ env.CORE_CANDIDATE }}
           path: core
-          token: ${{ secrets.GORAZANA_CI_TOKEN || secrets.GORAZANA_READ_TOKEN }}
+          token: ${{ secrets.GORAZANA_CI_TOKEN || secrets.GORAZANA_READ_TOKEN || github.token }}
           persist-credentials: false
       - name: Check out Tenancy for the combined feature suite
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -184,7 +187,7 @@ jobs:
           repository: gorazana/tenancy
           ref: 06a3fd2c9f545eec733a1e0eac2fb164bafd93fd
           path: tenancy
-          token: ${{ secrets.GORAZANA_CI_TOKEN || secrets.GORAZANA_READ_TOKEN }}
+          token: ${{ secrets.GORAZANA_CI_TOKEN || secrets.GORAZANA_READ_TOKEN || github.token }}
           persist-credentials: false
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
         with:
