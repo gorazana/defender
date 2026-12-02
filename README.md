@@ -2,9 +2,19 @@
 
 Standalone Go package `github.com/gorazana/defender`, extracted from
 `elcomware/enterprise-starter` main at `d1e7d9d1d755615f44a76e916f890f6414802610`.
-The module key remains `access`; the package version is `0.3.0`.
-The Go module pins Core `v0.5.0` and supports the 0.5 and 0.6 runtime lines. Use a v0.6-compatible Gorazana CLI to read the package manifest. Defender works by itself for landlord sign-in,
-accounts, roles and permissions. Tenancy is an optional companion package.
+The module key remains `access`; the package version is `0.4.0`.
+Defender 0.4 targets the Core 0.7 runtime line through its `^0.7` package
+compatibility range. Its Go module pins the published Core candidate
+`v0.6.3-0.20261202081911-c8146c6dbc63` at commit
+`c8146c6dbc637c1775b857b06fa5e9d661be9fa1` for standalone verification.
+Use the Core 0.7 CLI to install this version. Defender works by itself for
+landlord sign-in, accounts, roles and permissions. Tenancy is an optional
+companion package.
+
+This minor release adopts Core's canonical `kernel/scope.Scope` and
+`kernel/errs` classifications. Upgrade the application to the coordinated
+Core 0.7 release and use the matching companion releases when Tenancy is
+installed. Go remains pinned to 1.26.11 and Goravel to `v1.18.0`.
 
 The following guide describes the module inside a consuming application.
 Run application commands such as `go run . artisan ...` from that application's
@@ -53,6 +63,16 @@ in `bootstrap/modules.go` like every other module.
   workspace actors, tenant owner accounts and tenant permission installation.
 
 ## Quick start
+
+Once the coordinated Core `v0.7.0` and Defender `v0.4.0` tags have been
+published through their release gates, create an application and add Defender:
+
+```bash
+go install github.com/gorazana/core/cmd/gorazana@v0.7.0
+gorazana new myapp
+cd myapp
+gorazana add github.com/gorazana/defender@v0.4.0
+```
 
 Set the initial administrator in `.env`, then migrate and seed:
 
@@ -1078,14 +1098,17 @@ From this package directory:
 go test -count=1 ./...
 ```
 
-With sibling checkouts named `core`, `tenancy` and `defender`, run from their
-parent directory:
+With sibling checkouts named `core`, `tenancy` and `defender`, use the
+coordinated release sources. The Core checkout must declare
+`DevelopmentVersion = "v0.7.0"` so its CLI accepts the companions' `^0.7`
+compatibility range. Build that CLI and run from the checkouts' parent directory:
 
 ```bash
-go run github.com/gorazana/core/cmd/gorazana@v0.6.0 testbench init --core ./core
-go run github.com/gorazana/core/cmd/gorazana@v0.6.0 testbench add ./tenancy ./defender
-go run github.com/gorazana/core/cmd/gorazana@v0.6.0 testbench test ./defender
-go run github.com/gorazana/core/cmd/gorazana@v0.6.0 testbench serve
+go -C ./core build -o ../gorazana ./cmd/gorazana
+./gorazana testbench init --core ./core
+./gorazana testbench add ./tenancy ./defender
+./gorazana testbench test ./defender
+./gorazana testbench serve
 ```
 
 The native command runs Go vet, standalone package tests, the application feature tests
@@ -1135,8 +1158,9 @@ Windows verification runs only for tag pushes and manual workflow runs.
 
 To prepare a minor release, set `module.json`'s version to the next stable
 `0.N.0` version and include `[release:next-minor]` in the actual commit on
-`main`. The existing release baseline is `v0.3.0`, so the next release is
-`v0.4.0`. Then run the `ci` workflow manually on `main` with `release_minor`
+`main`. This coordinated cutover declares `v0.4.0`, following the `v0.3.0`
+release baseline. After the Core 0.7 cohort gates pass, run the `ci` workflow
+manually on `main` with `release_minor`
 set to `true`. The default is `false`; pushes and pull requests cannot create
 a release tag, even when their commit contains the marker.
 

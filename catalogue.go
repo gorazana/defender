@@ -9,7 +9,7 @@ import (
 func catalogueMetadata() module.CatalogueMetadata {
 	return module.CatalogueMetadata{
 		Area:         "identity",
-		Version:      "0.3.0",
+		Version:      "0.4.0",
 		Starter:      ">=1.0.0",
 		DefaultGroup: "identity",
 		Summary:      "Landlord and tenant sign-in, account security, roles and permissions.",
