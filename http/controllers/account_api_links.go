@@ -5,6 +5,7 @@ import (
 
 	corecontracts "github.com/gorazana/core/contracts"
 	"github.com/gorazana/core/facades"
+	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/core/settings"
 	"github.com/gorazana/defender/http/props"
 )
@@ -17,7 +18,7 @@ func accountAPILinks(ctx context.Context, security *props.AccountSecurity) {
 	}
 	security.APIReferenceURL = "/api-reference"
 	key := "api.platform_tokens.personal_enabled"
-	if _, tenant := corecontracts.TenantScopeFrom(ctx); tenant {
+	if scope.From(ctx).Tenant != 0 {
 		key = "api.tokens.personal_enabled"
 	}
 	if settings.Bool(ctx, key, false) {

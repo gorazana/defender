@@ -15,6 +15,7 @@ import (
 
 	corecontracts "github.com/gorazana/core/contracts"
 	"github.com/gorazana/core/facades"
+	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/core/module"
 	"github.com/gorazana/core/workspace/domain"
 )
@@ -78,7 +79,7 @@ func InstallLocalisation(t *testing.T, app foundation.Application) {
 }
 
 func (l *Localisation) locale(ctx context.Context) string {
-	if locale, ok := corecontracts.LocaleFrom(ctx); ok && l.messages[locale] != nil {
+	if locale := scope.From(ctx).Locale; locale != "" && l.messages[locale] != nil {
 		return locale
 	}
 	if request, ok := ctx.(contractshttp.Context); ok {

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	corecontracts "github.com/gorazana/core/contracts"
+	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/core/module"
 	"github.com/gorazana/defender/contracts"
 	"github.com/gorazana/defender/domain"
@@ -159,7 +160,7 @@ func (CountInsight) Updates(context.Context, int) ([]corecontracts.WorkspaceUpda
 }
 
 func workspaceUsers(ctx context.Context, landlord contracts.UserDirectory) (contracts.UserDirectory, error) {
-	if _, ok := corecontracts.TenantScopeFrom(ctx); !ok {
+	if scope.From(ctx).Tenant == 0 {
 		return landlord, nil
 	}
 	users, _, _, _, err := NewMemberRepositories(ctx)

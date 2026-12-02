@@ -8,6 +8,7 @@ import (
 	"time"
 
 	corecontracts "github.com/gorazana/core/contracts"
+	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/defender/contracts"
 	"github.com/gorazana/defender/usecases"
 )
@@ -22,8 +23,8 @@ type memorySessions struct {
 }
 
 func realmOf(ctx context.Context) uint {
-	if scope, ok := corecontracts.TenantScopeFrom(ctx); ok {
-		return scope.TenantID
+	if tenant := scope.From(ctx).Tenant; tenant != 0 {
+		return uint(tenant)
 	}
 	return 0
 }
@@ -82,7 +83,7 @@ func (f *fakeOperations) EnterTenant(ctx context.Context, id uint) (context.Cont
 	}
 	f.held[id] = true
 	f.entered = append(f.entered, id)
-	return corecontracts.WithTenantScope(ctx, corecontracts.TenantScope{TenantID: id, Connection: "shared"}), func() { f.held[id] = false }, nil
+	return scope.WithTenant(ctx, scope.TenantID(id)), func() { f.held[id] = false }, nil
 }
 
 var pruneNow = time.Date(2026, 11, 13, 12, 0, 0, 0, time.UTC)

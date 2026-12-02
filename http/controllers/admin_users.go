@@ -2,8 +2,8 @@ package controllers
 
 import (
 	"errors"
-	"net/url"
 	corecontracts "github.com/gorazana/core/contracts"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -12,6 +12,7 @@ import (
 
 	"github.com/gorazana/core/facades"
 	corehttp "github.com/gorazana/core/http"
+	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/core/module"
 	"github.com/gorazana/defender/contracts"
 	"github.com/gorazana/defender/domain"
@@ -78,7 +79,7 @@ var userSorts = []struct{ key, label string }{
 
 func accountRegisterFields(ctx contractshttp.Context, actorID uint, users []domain.User) ([]string, map[uint]map[string]string) {
 	out := map[uint]map[string]string{}
-	if _, scoped := corecontracts.TenantScopeFrom(ctx); !scoped {
+	if scope.From(ctx).Tenant == 0 {
 		return nil, out
 	}
 	links, err := facades.Resolve[corecontracts.AccountPersonLinks](corecontracts.AccountPersonLinksBinding)

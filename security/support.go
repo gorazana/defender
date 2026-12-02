@@ -9,6 +9,8 @@ import (
 	corecontracts "github.com/gorazana/core/contracts"
 	"github.com/gorazana/core/facades"
 	corehttp "github.com/gorazana/core/http"
+	"github.com/gorazana/core/kernel/errs"
+	"github.com/gorazana/core/kernel/scope"
 )
 
 // Support sessions (M-SUPPORT): a landlord operator acts on a tenant host
@@ -26,7 +28,7 @@ func supportIdentity(ctx context.Context, id uint) bool {
 }
 
 func currentSupport(ctx context.Context) (corecontracts.SupportActor, bool) {
-	if _, scoped := corecontracts.TenantScopeFrom(ctx); !scoped {
+	if scope.From(ctx).Tenant == 0 {
 		return corecontracts.SupportActor{}, false
 	}
 	sessions, err := facades.Resolve[corecontracts.SupportSessions](corecontracts.SupportSessionsBinding)
@@ -52,7 +54,7 @@ func (c SupportChecker) AllowsInTenantTransaction(ctx context.Context, tx coreco
 	}
 	checker, ok := c.Inner.(corecontracts.TenantTransactionPermissionChecker)
 	if !ok {
-		return false, corecontracts.ErrUnavailable
+		return false, errs.New(errs.Unavailable, "access.permissions.unavailable", "access.access_unavailable")
 	}
 	return checker.AllowsInTenantTransaction(ctx, tx, userID, permissions...)
 }

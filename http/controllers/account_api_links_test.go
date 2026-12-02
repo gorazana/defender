@@ -8,6 +8,7 @@ import (
 	"github.com/goravel/framework/foundation"
 	mocksfoundation "github.com/goravel/framework/mocks/foundation"
 	corecontracts "github.com/gorazana/core/contracts"
+	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/defender/http/props"
 )
 
@@ -63,7 +64,7 @@ func TestAccountAPILinksRespectOptionalCapabilityAndRealmSettings(t *testing.T) 
 			}
 			ctx := context.Background()
 			if tc.tenant {
-				ctx = corecontracts.WithTenantScope(ctx, corecontracts.TenantScope{TenantID: 1, Connection: "synthetic"})
+				ctx = scope.WithTenant(ctx, 1)
 			}
 			security := props.AccountSecurity{}
 			accountAPILinks(ctx, &security)

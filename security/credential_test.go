@@ -10,7 +10,8 @@ import (
 	contractssession "github.com/goravel/framework/contracts/session"
 	"github.com/jackc/pgx/v5/pgconn"
 
-	corecontracts "github.com/gorazana/core/contracts"
+	"github.com/gorazana/core/kernel/errs"
+	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/defender/contracts"
 )
 
@@ -102,12 +103,19 @@ func TestValidateSessionSignsOutOnlyForAccountState(t *testing.T) {
 				func() (bool, error) { return tc.open, tc.deviceErr })
 			switch {
 			case tc.signedOut:
-				if !errors.Is(err, contracts.ErrUserNotFound) || errors.Is(err, corecontracts.ErrUnavailable) {
+				if !errors.Is(err, contracts.ErrUserNotFound) || errs.KindOf(err) == errs.Unavailable {
 					t.Fatalf("err = %v, want signed out", err)
 				}
 			case tc.unavailable:
-				if !errors.Is(err, corecontracts.ErrUnavailable) || errors.Is(err, contracts.ErrUserNotFound) {
+				if errs.KindOf(err) != errs.Unavailable || errors.Is(err, contracts.ErrUserNotFound) {
 					t.Fatalf("err = %v, want unavailable and not signed out", err)
+				}
+				cause := tc.credErr
+				if cause == nil {
+					cause = tc.deviceErr
+				}
+				if !errors.Is(err, cause) {
+					t.Fatalf("unavailable failure lost its store cause: %v", err)
 				}
 			default:
 				if err != nil || id != 7 {
@@ -131,7 +139,7 @@ func TestValidateSessionFailureIsMemoisedPerRequest(t *testing.T) {
 		return validateSession(request, "user", raw, 7, credential, device)
 	}
 	for i := 0; i < 10; i++ {
-		if _, err := validate("7"); !errors.Is(err, corecontracts.ErrUnavailable) {
+		if _, err := validate("7"); errs.KindOf(err) != errs.Unavailable {
 			t.Fatalf("check %d: %v", i, err)
 		}
 	}
@@ -156,7 +164,7 @@ func TestValidateSessionCancellationIsNotCachedOrClassified(t *testing.T) {
 	_, err := validateSession(request, "user", "7", 7,
 		func() (bool, string, error) { return false, "", fmt.Errorf("query: %w", context.Canceled) },
 		func() (bool, error) { return true, nil })
-	if !errors.Is(err, context.Canceled) || errors.Is(err, corecontracts.ErrUnavailable) || errors.Is(err, contracts.ErrUserNotFound) {
+	if !errors.Is(err, context.Canceled) || errs.KindOf(err) == errs.Unavailable || errors.Is(err, contracts.ErrUserNotFound) {
 		t.Fatalf("err = %v, want the cancellation", err)
 	}
 	if _, hit, _ := cachedIdentity(request, "user", "7"); hit {
@@ -186,7 +194,7 @@ func TestSessionsUserIDMemoisesAStoreFailure(t *testing.T) {
 	t.Cleanup(func() { landlordCredential = previous })
 	request := newFakeRequest()
 	for i := 0; i < 10; i++ {
-		if _, err := (&Sessions{}).UserID(request); !errors.Is(err, corecontracts.ErrUnavailable) || errors.Is(err, contracts.ErrUserNotFound) {
+		if _, err := (&Sessions{}).UserID(request); errs.KindOf(err) != errs.Unavailable || errors.Is(err, contracts.ErrUserNotFound) {
 			t.Fatalf("check %d: %v, want unavailable and not signed out", i, err)
 		}
 	}
@@ -206,9 +214,9 @@ func TestMemberSessionsUserIDMemoisesAStoreFailure(t *testing.T) {
 	}
 	t.Cleanup(func() { memberCredential = previous })
 	request := newFakeRequest()
-	request.parent = corecontracts.WithTenantScope(context.Background(), corecontracts.TenantScope{TenantID: 3, Connection: "tenant"})
+	request.parent = scope.WithTenant(context.Background(), 3)
 	for i := 0; i < 10; i++ {
-		if _, err := (&MemberSessions{}).UserID(request); !errors.Is(err, corecontracts.ErrUnavailable) || errors.Is(err, contracts.ErrUserNotFound) {
+		if _, err := (&MemberSessions{}).UserID(request); errs.KindOf(err) != errs.Unavailable || errors.Is(err, contracts.ErrUserNotFound) {
 			t.Fatalf("check %d: %v, want unavailable and not signed out", i, err)
 		}
 	}

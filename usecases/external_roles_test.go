@@ -8,6 +8,7 @@ import (
 
 	core "github.com/gorazana/core/contracts"
 	coredomain "github.com/gorazana/core/domain"
+	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/defender/contracts"
 	"github.com/gorazana/defender/domain"
 	"github.com/gorazana/defender/usecases"
@@ -55,7 +56,7 @@ func TestJITDefaultRoleRequiresGrantAuthority(t *testing.T) {
 	d.addUser(1, "sso@example.test", []uint{30}, nil)
 	d.addUser(2, "narrow@example.test", []uint{31}, nil)
 	d.addUser(3, "owner@example.test", []uint{32}, nil)
-	ctx := core.WithTenantScope(context.Background(), core.TenantScope{TenantID: 7, Connection: "tenant"})
+	ctx := scope.WithTenant(context.Background(), 7)
 	service := func(actor uint) *usecases.External {
 		return &usecases.External{Users: jitUsers{d}, RolesStore: roleStore{d}, Checker: grants{d}, Session: &sessionPort{userID: actor}}
 	}
@@ -101,7 +102,7 @@ func TestExternalRoleChoicesRetainRawIdentityForAdapterLabels(t *testing.T) {
 	d.roles[12].DisplayName = "  Custom {tenantLabel}  "
 	d.roles[11].DisplayName = ""
 	d.addUser(1, "owner@example.test", []uint{32}, nil)
-	ctx := core.WithTenantScope(context.Background(), core.TenantScope{TenantID: 7, Connection: "tenant"})
+	ctx := scope.WithTenant(context.Background(), 7)
 	service := &usecases.External{Users: jitUsers{d}, RolesStore: roleStore{d}, Checker: grants{d}, Session: &sessionPort{userID: 1}}
 	roles, err := service.Roles(ctx)
 	if err != nil {

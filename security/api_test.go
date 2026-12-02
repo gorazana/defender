@@ -8,14 +8,15 @@ import (
 	foundationcontract "github.com/goravel/framework/contracts/foundation"
 	httpcontract "github.com/goravel/framework/contracts/http"
 	"github.com/goravel/framework/foundation"
-	"net/http"
-	"net/http/httptest"
 	corecontracts "github.com/gorazana/core/contracts"
 	corehttp "github.com/gorazana/core/http"
+	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/core/module"
 	"github.com/gorazana/defender/contracts"
 	"github.com/gorazana/defender/domain"
 	"github.com/gorazana/defender/security"
+	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"testing"
 )
@@ -177,7 +178,7 @@ func TestCookieWithLegacySupportIdentityCannotAuthenticateAsService(t *testing.T
 	for _, tenant := range []bool{false, true} {
 		base := context.Background()
 		if tenant {
-			base = corecontracts.WithTenantScope(base, corecontracts.TenantScope{TenantID: 1, Connection: "fixture"})
+			base = scope.WithTenant(base, 1)
 		}
 		ctx := &bearerContext{base: base, request: &apiTestRequest{hasSession: true}}
 		if id, err := (&security.Sessions{}).UserID(ctx); id != 0 || !errors.Is(err, contracts.ErrUserNotFound) {

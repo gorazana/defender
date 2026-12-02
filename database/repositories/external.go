@@ -8,6 +8,7 @@ import (
 	db "github.com/gorazana/core/database"
 	coredomain "github.com/gorazana/core/domain"
 	"github.com/gorazana/core/facades"
+	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/defender/contracts"
 	"github.com/gorazana/defender/database/entities"
 	"github.com/gorazana/defender/database/mappers"
@@ -22,7 +23,7 @@ func (ExternalIdentities) Resolve(ctx context.Context, id core.VerifiedExternalI
 	defer grantsChanged(ctx)
 	ctx = persistenceContext(ctx)
 	var result core.ExternalSignIn
-	if _, tenant := core.TenantScopeFrom(ctx); tenant {
+	if scope.From(ctx).Tenant != 0 {
 		t, e := facades.TenantDB(ctx)
 		if e != nil {
 			return result, e
@@ -148,7 +149,7 @@ func (ExternalIdentities) Resolve(ctx context.Context, id core.VerifiedExternalI
 func (ExternalIdentities) Links(ctx context.Context, user uint) ([]core.ExternalLink, error) {
 	ctx = persistenceContext(ctx)
 	out := []core.ExternalLink{}
-	if _, ok := core.TenantScopeFrom(ctx); ok {
+	if scope.From(ctx).Tenant != 0 {
 		t, e := facades.TenantDB(ctx)
 		if e != nil {
 			return nil, e
@@ -173,7 +174,7 @@ func (ExternalIdentities) Links(ctx context.Context, user uint) ([]core.External
 }
 func (ExternalIdentities) Policy(ctx context.Context) (core.SSOPolicy, error) {
 	ctx = persistenceContext(ctx)
-	if _, ok := core.TenantScopeFrom(ctx); !ok {
+	if scope.From(ctx).Tenant == 0 {
 		return core.SSOPolicy{}, nil
 	}
 	t, e := facades.TenantDB(ctx)
@@ -233,7 +234,7 @@ func (r ExternalIdentities) PasswordAllowed(ctx context.Context, user uint) erro
 }
 func (ExternalIdentities) Unlink(ctx context.Context, user uint, provider, subject string, protect bool) error {
 	ctx = persistenceContext(ctx)
-	if _, ok := core.TenantScopeFrom(ctx); ok {
+	if scope.From(ctx).Tenant != 0 {
 		t, e := facades.TenantDB(ctx)
 		if e != nil {
 			return e
@@ -279,7 +280,7 @@ func (ExternalIdentities) Unlink(ctx context.Context, user uint, provider, subje
 func (ExternalIdentities) Erase(ctx context.Context, user uint) error {
 	defer grantsChanged(ctx)
 	ctx = persistenceContext(ctx)
-	if _, ok := core.TenantScopeFrom(ctx); ok {
+	if scope.From(ctx).Tenant != 0 {
 		t, e := facades.TenantDB(ctx)
 		if e != nil {
 			return e

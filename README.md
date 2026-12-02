@@ -426,7 +426,7 @@ Jobs schedules page can change it. Each run:
 - deletes entries that ended more than 90 days ago
   (`usecases.SessionRetention`);
 - covers the platform and every tenant. `usecases.SessionPruner` enters each
-  tenant through `TenantOperations` (operation lock and `TenantScope`), skips a
+  tenant through `TenantOperations` (operation lock and `scope.Scope`), skips a
   tenant that is unavailable (suspended, outside its licence or busy with a
   database operation) until the next run, and fails the run for one tenant's
   error only after the others are done;
@@ -969,8 +969,8 @@ singletons:
   explicit status; legacy empty statuses become `active`. Errors return no
   partial result, and password or grant columns are never selected. A
   custom user repository must implement this additional batch capability;
-  otherwise directory reads return `core/contracts.ErrUnavailable` while
-  existing owner-email lookup remains available.
+  otherwise directory reads return an error classified as `kernel/errs.Unavailable`,
+  while existing owner-email lookup remains available.
 - `FindEachByEmail` answers like `FindByEmail` for many addresses: it reads
   the realm's accounts in one statement per 500 addresses, selecting only
   ID, name, email and status. An address matches only the whole stored

@@ -3,10 +3,10 @@ package security
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 
 	corecontracts "github.com/gorazana/core/contracts"
+	"github.com/gorazana/core/kernel/errs"
 	"github.com/gorazana/defender/contracts"
 )
 
@@ -32,7 +32,7 @@ func (a LandlordAccounts) LandlordUserID(ctx context.Context, email string) (uin
 func (a LandlordAccounts) LandlordAccountsByID(ctx context.Context, ids []uint) (map[uint]corecontracts.LandlordAccount, error) {
 	directory, ok := a.Users.(corecontracts.LandlordAccountDirectory)
 	if !ok {
-		return nil, fmt.Errorf("%w: landlord account directory", corecontracts.ErrUnavailable)
+		return nil, errs.New(errs.Unavailable, "access.landlord_accounts.unavailable", "access.access_unavailable")
 	}
 	accounts, err := directory.LandlordAccountsByID(ctx, ids)
 	if err != nil {

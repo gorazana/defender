@@ -8,9 +8,9 @@ import (
 	contractsorm "github.com/goravel/framework/contracts/database/orm"
 	frameworkdb "github.com/goravel/framework/database/db"
 
-	corecontracts "github.com/gorazana/core/contracts"
 	coredatabase "github.com/gorazana/core/database"
 	"github.com/gorazana/core/facades"
+	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/defender/contracts"
 	"github.com/gorazana/defender/database/entities"
 	"github.com/gorazana/defender/database/mappers"
@@ -38,7 +38,7 @@ type accountRealm struct {
 
 func (s AccountStore) realm(ctx context.Context) (accountRealm, error) {
 	ctx = persistenceContext(ctx)
-	if _, ok := corecontracts.TenantScopeFrom(ctx); ok {
+	if scope.From(ctx).Tenant != 0 {
 		t, err := facades.TenantDB(ctx)
 		if err != nil {
 			return accountRealm{}, err

@@ -19,6 +19,7 @@ import (
 
 	corecontracts "github.com/gorazana/core/contracts"
 	coredatabase "github.com/gorazana/core/database"
+	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/defender/database/entities"
 )
 
@@ -69,8 +70,8 @@ func (a importReviewApp) Make(key any) (any, error) {
 	}
 }
 func (importReviewApp) TenantDatabase(ctx context.Context) (corecontracts.TenantDatabase, error) {
-	scope, _ := corecontracts.TenantScopeFrom(ctx)
-	return corecontracts.TenantDatabase{Driver: "sqlite", TenantID: scope.TenantID, Connection: scope.Connection}, nil
+	tenant := scope.From(ctx).Tenant
+	return corecontracts.TenantDatabase{Driver: "sqlite", TenantID: uint(tenant), Connection: "import-review"}, nil
 }
 
 type importReviewChecker struct{}
@@ -121,7 +122,7 @@ func importReviewFixture(t *testing.T, grantOwner bool) (*Accounts, *gormio.DB, 
 	foundation.App = importReviewApp{db: db}
 	t.Cleanup(func() { foundation.App = previous })
 	accounts := &Accounts{Checker: func() (corecontracts.PermissionChecker, error) { return importReviewChecker{}, nil }}
-	ctx := corecontracts.WithTenantScope(context.Background(), corecontracts.TenantScope{TenantID: 1, Connection: "import-review"})
+	ctx := scope.WithTenant(context.Background(), 1)
 	return accounts, db, ctx
 }
 

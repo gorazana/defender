@@ -20,6 +20,7 @@ import (
 
 	"github.com/gorazana/core/authz/permissionset"
 	corecontracts "github.com/gorazana/core/contracts"
+	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/defender/contracts"
 	"github.com/gorazana/defender/domain"
 )
@@ -62,8 +63,8 @@ func (o testOrm) Transaction(fn func(contractsorm.Query) error) error {
 type testTenantDatabases struct{}
 
 func (testTenantDatabases) TenantDatabase(ctx context.Context) (corecontracts.TenantDatabase, error) {
-	scope, _ := corecontracts.TenantScopeFrom(ctx)
-	return corecontracts.TenantDatabase{Driver: "sqlite", TenantID: scope.TenantID, Connection: scope.Connection}, nil
+	tenant := scope.From(ctx).Tenant
+	return corecontracts.TenantDatabase{Driver: "sqlite", TenantID: uint(tenant), Connection: "shared"}, nil
 }
 
 // landlordTestDB adds the landlord access tables to the member test file and

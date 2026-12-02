@@ -12,6 +12,7 @@ import (
 	"github.com/goravel/framework/foundation"
 
 	corecontracts "github.com/gorazana/core/contracts"
+	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/core/module"
 )
 
@@ -78,7 +79,7 @@ func labelFixture(t *testing.T) {
 func readerContext(locale, singular, plural string, tenant bool) context.Context {
 	ctx := context.WithValue(context.Background(), labelContextKey{}, labelContext{locale, singular, plural})
 	if tenant {
-		ctx = corecontracts.WithTenantScope(ctx, corecontracts.TenantScope{TenantID: 7, Connection: "synthetic"})
+		ctx = scope.WithTenant(ctx, 7)
 	}
 	return ctx
 }

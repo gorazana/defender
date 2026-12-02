@@ -7,6 +7,7 @@ import (
 	"time"
 
 	coredatabase "github.com/gorazana/core/database"
+	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/defender/contracts"
 	"github.com/gorazana/defender/domain"
 )
@@ -50,6 +51,39 @@ func TestTenantPermissionCheckUsesOwnersOnlyConnection(t *testing.T) {
 		allowed, err = checker.AllowsInTenantTransaction(other, tx, account.ID, all[0].Name)
 		if !errors.Is(err, coredatabase.ErrScopeChanged) || allowed {
 			t.Fatalf("cross-tenant check = %v, %v", allowed, err)
+		}
+		if err := tx.Transaction(func(nested coredatabase.TenantDB) error {
+			// A child operation may change its correlation and presentation
+			// metadata without changing the tenant that owns the transaction.
+			childScope := scope.From(ctx)
+			childScope.Correlation = "nested-permission-check"
+			childScope.Locale = "fr"
+			childScope.TimeZone = "Europe/Paris"
+			allowed, err := checker.AllowsInTenantTransaction(scope.With(ctx, childScope), nested, account.ID, all[0].Name)
+			if err != nil || !allowed {
+				t.Fatalf("same-tenant child scope = %v, %v", allowed, err)
+			}
+			for name, rejected := range map[string]context.Context{
+				"other tenant": other,
+				"no scope":     context.Background(),
+				"zero tenant":  scope.WithTenant(ctx, 0),
+			} {
+				allowed, err := checker.AllowsInTenantTransaction(rejected, nested, account.ID, all[0].Name)
+				if !errors.Is(err, coredatabase.ErrScopeChanged) || allowed {
+					t.Fatalf("nested transaction with %s = %v, %v", name, allowed, err)
+				}
+			}
+			// Changing the public ID cannot make a query context belonging
+			// to another tenant pass the permission check.
+			mismatched := pool.tenant(other)
+			mismatched.TenantID = nested.TenantID
+			allowed, err = checker.AllowsInTenantTransaction(ctx, mismatched, account.ID, all[0].Name)
+			if !errors.Is(err, coredatabase.ErrScopeChanged) || allowed {
+				t.Fatalf("mismatched transaction context = %v, %v", allowed, err)
+			}
+			return nil
+		}); err != nil {
+			return err
 		}
 		if _, err := tx.Table("member_users").Where("id = ?", account.ID).Update("status", domain.StatusInactive); err != nil {
 			return err

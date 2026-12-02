@@ -10,6 +10,8 @@ import (
 
 	"github.com/gorazana/core/authz/permissionset"
 	corecontracts "github.com/gorazana/core/contracts"
+	"github.com/gorazana/core/kernel/errs"
+	"github.com/gorazana/core/kernel/scope"
 )
 
 // countingActors is a Find-only directory that counts its reads.
@@ -51,7 +53,7 @@ func (b *batchingActors) Names(_ context.Context, ids []uint) (map[uint]corecont
 }
 
 func scoped(tenant uint, ctx context.Context) context.Context {
-	return corecontracts.WithTenantScope(ctx, corecontracts.TenantScope{TenantID: tenant, Connection: "shared"})
+	return scope.WithTenant(ctx, scope.TenantID(tenant))
 }
 
 func TestSupportActorsFindReadsOncePerRequest(t *testing.T) {
@@ -131,8 +133,10 @@ func TestSupportActorsNamesFallsBackAndPropagatesErrors(t *testing.T) {
 	if err != nil || len(names) != 2 || inner.finds != 2 {
 		t.Fatalf("names = %v, %v, finds %d", names, err, inner.finds)
 	}
-	failing := &batchingActors{countingActors: countingActors{err: corecontracts.ErrUnavailable}}
-	if _, err := (SupportActors{Inner: failing}).Names(context.Background(), []uint{1}); !errors.Is(err, corecontracts.ErrUnavailable) {
+	cause := errors.New("synthetic actor store failure")
+	unavailable := errs.Wrap(cause, errs.Unavailable, "access.actors.unavailable")
+	failing := &batchingActors{countingActors: countingActors{err: unavailable}}
+	if _, err := (SupportActors{Inner: failing}).Names(context.Background(), []uint{1}); errs.KindOf(err) != errs.Unavailable || !errors.Is(err, cause) {
 		t.Fatalf("err = %v", err)
 	}
 }

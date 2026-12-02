@@ -11,6 +11,7 @@ import (
 	"github.com/goravel/framework/contracts/foundation"
 
 	corecontracts "github.com/gorazana/core/contracts"
+	"github.com/gorazana/core/kernel/scope"
 )
 
 func bind(app foundation.Application, key string, value any) {
@@ -68,8 +69,8 @@ func InstallAudit(app foundation.Application) *Audit {
 }
 
 func tenantID(ctx context.Context) uint {
-	scope, _ := corecontracts.TenantScopeFrom(ctx)
-	return scope.TenantID
+	tenant := scope.From(ctx).Tenant
+	return uint(tenant)
 }
 
 func copyEvent(event corecontracts.AuditEvent) corecontracts.AuditEvent {

@@ -13,6 +13,7 @@ import (
 	"github.com/goravel/framework/foundation"
 
 	corecontracts "github.com/gorazana/core/contracts"
+	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/core/module"
 	"github.com/gorazana/defender/contracts"
 	"github.com/gorazana/defender/domain"
@@ -87,7 +88,7 @@ func TestAPICatalogueDisplaysRegisteredDefaultsAndPreservesCustomText(t *testing
 				return apiDirectory{user: user}, nil
 			}}
 			ctx := context.WithValue(context.Background(), apiLabelSettingsKey{}, apiLabelSettings{tc.locale, tc.label})
-			ctx = corecontracts.WithTenantScope(ctx, corecontracts.TenantScope{TenantID: 1, Connection: "synthetic"})
+			ctx = scope.WithTenant(ctx, 1)
 			grants, err := adapter.Available(ctx, user.ID)
 			want := []corecontracts.PermissionDefinition{
 				{Name: "api.service_accounts.manage", Module: "api", Description: custom},

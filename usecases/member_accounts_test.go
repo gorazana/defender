@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	corecontracts "github.com/gorazana/core/contracts"
+	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/defender/contracts"
 	"github.com/gorazana/defender/domain"
 	"github.com/gorazana/defender/usecases"
@@ -86,11 +87,12 @@ func (l *links) UnlinkAccount(_ context.Context, account, _ uint) error {
 }
 
 type invitations struct {
-	sent []string
-	err  error
+	sent     []string
+	contexts []context.Context
+	err      error
 }
 
-func (i *invitations) Invite(_ context.Context, u *domain.User, _ usecases.Compose) error {
+func (i *invitations) Invite(ctx context.Context, u *domain.User, _ usecases.Compose) error {
 	if u.Status != domain.StatusInvited {
 		return usecases.ErrNotInvited
 	}
@@ -98,6 +100,7 @@ func (i *invitations) Invite(_ context.Context, u *domain.User, _ usecases.Compo
 		return i.err
 	}
 	i.sent = append(i.sent, u.Email)
+	i.contexts = append(i.contexts, ctx)
 	return nil
 }
 
@@ -117,7 +120,41 @@ func memberFixture() (*directory, *usecases.MemberAccounts, personRecords, *link
 }
 
 func tenantCtx() context.Context {
-	return corecontracts.WithTenantScope(context.Background(), corecontracts.TenantScope{TenantID: 7, Connection: "t7"})
+	return scope.WithTenant(context.Background(), 7)
+}
+
+func TestInviteMemberChangesOnlyMailLocale(t *testing.T) {
+	for _, locale := range []string{"", "fr"} {
+		t.Run("locale="+locale, func(t *testing.T) {
+			_, m, _, _, inv, _ := memberFixture()
+			original := scope.Scope{Tenant: 7, Actor: scope.Actor{ID: 1, Kind: scope.User}, Correlation: "invitation-7", Causation: "account-request", Locale: "en", TimeZone: "Europe/London"}
+			ctx, cancel := context.WithCancel(scope.With(t.Context(), original))
+			defer cancel()
+			var composed scope.Scope
+			m.Compose = func(mailCtx context.Context) usecases.Compose {
+				composed = scope.From(mailCtx)
+				return func(string) (string, string) { return "subject", "body" }
+			}
+			result, err := m.InviteMember(ctx, corecontracts.MemberInvite{Email: "invitee@example.test", Name: "Invitee", Locale: locale, Actor: 1})
+			if err != nil || !result.Sent || len(inv.contexts) != 1 {
+				t.Fatalf("invitation = %+v, %v; delivery contexts = %d", result, err, len(inv.contexts))
+			}
+			want := original
+			if locale != "" {
+				want.Locale = locale
+			}
+			if got := scope.From(inv.contexts[0]); got != want || composed != want {
+				t.Fatalf("delivery scope = %+v; composition scope = %+v; want %+v", got, composed, want)
+			}
+			if got := scope.From(ctx); got != original {
+				t.Fatalf("invitation mutated caller scope: %+v", got)
+			}
+			cancel()
+			if !errors.Is(inv.contexts[0].Err(), context.Canceled) {
+				t.Fatal("invitation delivery lost caller cancellation")
+			}
+		})
+	}
 }
 
 func TestInviteMemberCreatesInvitedLinkedAccountOnce(t *testing.T) {

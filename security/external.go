@@ -4,6 +4,7 @@ import (
 	"context"
 	core "github.com/gorazana/core/contracts"
 	"github.com/gorazana/core/facades"
+	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/defender/contracts"
 	"github.com/gorazana/defender/database/repositories"
 	"github.com/gorazana/defender/domain"
@@ -21,7 +22,7 @@ func (ExternalBridge) service(ctx context.Context) (*usecases.External, error) {
 	var users contracts.UserRepository = repositories.NewUsers()
 	var roles contracts.RoleRepository = repositories.NewRoles()
 	var checker core.PermissionChecker = repositories.NewAuthorization()
-	if _, ok := core.TenantScopeFrom(ctx); ok {
+	if scope.From(ctx).Tenant != 0 {
 		u, r, _, c, e := repositories.NewMemberRepositories(ctx)
 		if e != nil {
 			return nil, e

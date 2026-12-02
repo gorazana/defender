@@ -4,6 +4,7 @@ import (
 	contractshttp "github.com/goravel/framework/contracts/http"
 	corecontracts "github.com/gorazana/core/contracts"
 	corehttp "github.com/gorazana/core/http"
+	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/defender/contracts"
 	"github.com/gorazana/defender/database/repositories"
 )
@@ -26,7 +27,7 @@ func PasswordChangeRequired(ctx contractshttp.Context) (bool, error) {
 		return false, nil
 	}
 	var users contracts.UserDirectory = repositories.NewUsers()
-	if _, scoped := corecontracts.TenantScopeFrom(ctx); scoped {
+	if scope.From(ctx).Tenant != 0 {
 		member, _, _, _, err := repositories.NewMemberRepositories(ctx)
 		if err != nil {
 			return false, err

@@ -9,6 +9,7 @@ import (
 	corecontracts "github.com/gorazana/core/contracts"
 	"github.com/gorazana/core/facades"
 	corehttp "github.com/gorazana/core/http"
+	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/defender/contracts"
 	"github.com/gorazana/defender/database/repositories"
 )
@@ -26,7 +27,7 @@ func (*Sessions) Login(ctx context.Context, userID uint) error {
 	if corecontracts.IdentityKindOf(userID) != corecontracts.IdentityHuman {
 		return contracts.ErrUserNotFound
 	}
-	if _, ok := corecontracts.TenantScopeFrom(ctx); ok {
+	if scope.From(ctx).Tenant != 0 {
 		return (&MemberSessions{}).Login(ctx, userID)
 	}
 	request, err := sessionRequest(ctx)
@@ -60,7 +61,7 @@ func (*Sessions) UserID(ctx context.Context) (uint, error) {
 		}
 		return actor.ID, nil
 	}
-	if _, ok := corecontracts.TenantScopeFrom(ctx); ok {
+	if scope.From(ctx).Tenant != 0 {
 		return (&MemberSessions{}).UserID(ctx)
 	}
 	request, err := sessionRequest(ctx)
@@ -96,7 +97,7 @@ var landlordCredential = func(request contractshttp.Context, id uint) (bool, str
 }
 
 func (*Sessions) Logout(ctx context.Context) error {
-	if _, ok := corecontracts.TenantScopeFrom(ctx); ok {
+	if scope.From(ctx).Tenant != 0 {
 		return (&MemberSessions{}).Logout(ctx)
 	}
 	request, err := sessionRequest(ctx)

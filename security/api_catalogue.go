@@ -5,6 +5,7 @@ import (
 	"errors"
 	"github.com/gorazana/core/authz"
 	corecontracts "github.com/gorazana/core/contracts"
+	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/defender/contracts"
 	"github.com/gorazana/defender/database/repositories"
 	"github.com/gorazana/defender/labels"
@@ -19,7 +20,7 @@ var _ corecontracts.APIPermissionCatalogue = (*APIGrantCatalogue)(nil)
 
 func NewAPIGrantCatalogue() *APIGrantCatalogue {
 	return &APIGrantCatalogue{Directory: func(ctx context.Context) (contracts.UserDirectory, error) {
-		if _, tenant := corecontracts.TenantScopeFrom(ctx); tenant {
+		if scope.From(ctx).Tenant != 0 {
 			users, _, _, _, err := repositories.NewMemberRepositories(ctx)
 			return users, err
 		}
@@ -44,7 +45,7 @@ func (c APIGrantCatalogue) Available(ctx context.Context, id uint) ([]corecontra
 	if user == nil || user.ID != id || !user.Active() {
 		return nil, nil
 	}
-	_, tenant := corecontracts.TenantScopeFrom(ctx)
+	tenant := scope.From(ctx).Tenant != 0
 	result := []corecontracts.PermissionDefinition{}
 	for _, permission := range user.EffectivePermissions() {
 		if !authz.ValidPermissionName(permission.Name, permission.Module) || permission.Module == "support" {

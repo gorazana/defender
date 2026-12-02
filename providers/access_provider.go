@@ -8,6 +8,7 @@ import (
 	corecontracts "github.com/gorazana/core/contracts"
 	"github.com/gorazana/core/facades"
 	corehttp "github.com/gorazana/core/http"
+	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/core/module"
 	"github.com/gorazana/defender/contracts"
 	"github.com/gorazana/defender/database/repositories"
@@ -262,7 +263,7 @@ func bootWorkspace(app foundation.Application) error {
 	}
 	registry.AddInsights("access.users.view", repositories.NewUserInsights(users, corehttp.Text))
 	registry.AddInsights("access.roles.view", repositories.CountInsight{Label: "access.insight_roles", Icon: "roles", Href: "/admin/roles", Order: 20, Count: func(ctx context.Context) (int64, error) {
-		if _, ok := corecontracts.TenantScopeFrom(ctx); ok {
+		if scope.From(ctx).Tenant != 0 {
 			_, r, _, _, err := repositories.NewMemberRepositories(ctx)
 			if err != nil {
 				return 0, err
@@ -272,7 +273,7 @@ func bootWorkspace(app foundation.Application) error {
 		return roles.Count(ctx)
 	}})
 	registry.AddInsights("access.permissions.view", repositories.CountInsight{Label: "access.insight_permissions", Icon: "permissions", Href: "/admin/permissions", Order: 30, Count: func(ctx context.Context) (int64, error) {
-		if _, ok := corecontracts.TenantScopeFrom(ctx); ok {
+		if scope.From(ctx).Tenant != 0 {
 			_, _, p, _, err := repositories.NewMemberRepositories(ctx)
 			if err != nil {
 				return 0, err

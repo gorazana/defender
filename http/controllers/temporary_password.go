@@ -5,8 +5,8 @@ import (
 	"strconv"
 
 	contractshttp "github.com/goravel/framework/contracts/http"
-	corecontracts "github.com/gorazana/core/contracts"
 	corehttp "github.com/gorazana/core/http"
+	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/defender/domain"
 	"github.com/gorazana/defender/http/props"
 )
@@ -30,8 +30,8 @@ type revealedPassword struct {
 // realm names the account table of this request, so a value revealed on one
 // host is never shown in another realm.
 func realm(ctx contractshttp.Context) string {
-	if scope, ok := corecontracts.TenantScopeFrom(ctx); ok {
-		return "tenant:" + strconv.FormatUint(uint64(scope.TenantID), 10)
+	if tenant := scope.From(ctx).Tenant; tenant != 0 {
+		return "tenant:" + strconv.FormatUint(uint64(tenant), 10)
 	}
 	return "landlord"
 }
