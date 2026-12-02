@@ -11,6 +11,7 @@ import (
 	corecontracts "github.com/gorazana/core/contracts"
 	"github.com/gorazana/core/facades"
 	corehttp "github.com/gorazana/core/http"
+	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/defender/contracts"
 	"github.com/gorazana/defender/database/repositories"
 	"github.com/gorazana/defender/domain"
@@ -28,11 +29,11 @@ func RegisterMemberGuard(auth contractauth.Auth) {
 		return &MemberUserProvider{Users: users, Context: ctx}, nil
 	})
 	auth.Extend("tenant-session", func(ctx contractshttp.Context, _ string, p contractauth.UserProvider) (contractauth.GuardDriver, error) {
-		scope, ok := corecontracts.TenantScopeFrom(ctx)
-		if !ok {
+		tenant := scope.From(ctx).Tenant
+		if tenant == 0 {
 			return nil, errors.New("tenant guard requires tenant scope")
 		}
-		return frameworkauth.NewSessionGuard(ctx, fmt.Sprintf("tenant_%d", scope.TenantID), p) // see tenantGuardName
+		return frameworkauth.NewSessionGuard(ctx, fmt.Sprintf("tenant_%d", tenant), p) // see tenantGuardName
 	})
 }
 
@@ -181,18 +182,18 @@ var memberCredential = func(ctx context.Context) (func(uint) (bool, string, erro
 
 // tenantGuardName matches the per-tenant session guard registered above.
 func tenantGuardName(ctx context.Context) (string, error) {
-	scope, ok := corecontracts.TenantScopeFrom(ctx)
-	if !ok {
+	tenant := scope.From(ctx).Tenant
+	if tenant == 0 {
 		return "", contracts.ErrUserNotFound
 	}
-	return fmt.Sprintf("tenant_%d", scope.TenantID), nil
+	return fmt.Sprintf("tenant_%d", tenant), nil
 }
 func (s *MemberSessions) Logout(ctx context.Context) error {
 	request, err := sessionRequest(ctx)
 	if err != nil {
 		return err
 	}
-	if _, ok := corecontracts.TenantScopeFrom(ctx); !ok {
+	if scope.From(ctx).Tenant == 0 {
 		return contracts.ErrUserNotFound
 	}
 	name, nameErr := tenantGuardName(ctx)

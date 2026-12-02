@@ -8,6 +8,7 @@ import (
 	corecontracts "github.com/gorazana/core/contracts"
 	coredatabase "github.com/gorazana/core/database"
 	"github.com/gorazana/core/facades"
+	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/defender/database/entities"
 )
 
@@ -21,11 +22,11 @@ var _ corecontracts.TenantTransactionPermissionChecker = (*Authorization)(nil)
 
 func (*Authorization) AllowsInTenantTransaction(ctx context.Context, transaction corecontracts.TenantTransaction, userID uint, permissions ...string) (bool, error) {
 	tx, ok := transaction.(coredatabase.TenantDB)
-	scope, scoped := corecontracts.TenantScopeFrom(ctx)
-	if !ok || !scoped || tx.TenantID != scope.TenantID {
+	tenant := scope.From(ctx).Tenant
+	if !ok || tenant == 0 || scope.TenantID(tx.TenantID) != tenant {
 		return false, coredatabase.ErrScopeChanged
 	}
-	if transactionScope, ok := corecontracts.TenantScopeFrom(tx.Context()); !ok || transactionScope != scope {
+	if scope.From(tx.Context()).Tenant != tenant {
 		return false, coredatabase.ErrScopeChanged
 	}
 	if corecontracts.IdentityKindOf(userID) != corecontracts.IdentityHuman || len(permissions) == 0 {
@@ -52,7 +53,7 @@ func (a *Authorization) Allows(ctx context.Context, userID uint, permission stri
 	if cache := permissionset.From(ctx); cache != nil {
 		return cache.Allows(ctx, userID, permission, a.Permissions)
 	}
-	if _, ok := corecontracts.TenantScopeFrom(ctx); ok {
+	if scope.From(ctx).Tenant != 0 {
 		_, _, _, checker, err := NewMemberRepositories(ctx)
 		if err != nil {
 			return false, err
@@ -82,7 +83,7 @@ func (a *Authorization) Allows(ctx context.Context, userID uint, permission stri
 // directly or through a role, in the tenant in ctx or else the landlord realm,
 // in one statement. Dangling grants never count.
 func (*Authorization) Permissions(ctx context.Context, userID uint) ([]string, error) {
-	if _, ok := corecontracts.TenantScopeFrom(ctx); ok {
+	if scope.From(ctx).Tenant != 0 {
 		_, _, _, checker, err := NewMemberRepositories(ctx)
 		if err != nil {
 			return nil, err
@@ -134,7 +135,7 @@ func (a *Authorization) AllowsEach(ctx context.Context, users []uint, permission
 	}
 	var found map[uint]bool
 	var err error
-	if _, ok := corecontracts.TenantScopeFrom(ctx); ok {
+	if scope.From(ctx).Tenant != 0 {
 		_, _, _, checker, openErr := NewMemberRepositories(ctx)
 		if openErr != nil {
 			return map[uint]bool{}, openErr

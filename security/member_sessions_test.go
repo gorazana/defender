@@ -5,11 +5,12 @@ import (
 	contractauth "github.com/goravel/framework/contracts/auth"
 	mockshttp "github.com/goravel/framework/mocks/http"
 	mockssession "github.com/goravel/framework/mocks/session"
-	"github.com/stretchr/testify/mock"
 	corecontracts "github.com/gorazana/core/contracts"
+	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/defender/contracts"
 	"github.com/gorazana/defender/domain"
 	"github.com/gorazana/defender/security"
+	"github.com/stretchr/testify/mock"
 	"testing"
 )
 
@@ -56,7 +57,7 @@ func TestTenantNativeGuardBindsSessionKeyToTenant(t *testing.T) {
 	users.users[7].ID = 7
 	provider := &security.MemberUserProvider{Users: users}
 	for _, tenant := range []uint{1, 2} {
-		scoped := corecontracts.WithTenantScope(context.Background(), corecontracts.TenantScope{TenantID: tenant, Connection: "shared"})
+		scoped := scope.WithTenant(context.Background(), scope.TenantID(tenant))
 		request := mockshttp.NewContextRequest(t)
 		request.EXPECT().Session().Return(sharedSession)
 		ctx := mockshttp.NewContext(t)

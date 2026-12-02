@@ -3,10 +3,11 @@ package usecases
 import (
 	"context"
 	"errors"
-	"net/mail"
 	core "github.com/gorazana/core/contracts"
+	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/defender/contracts"
 	"github.com/gorazana/defender/domain"
+	"net/mail"
 	"strings"
 	"unicode/utf8"
 )
@@ -23,7 +24,7 @@ type External struct {
 }
 
 func ValidateExternal(ctx context.Context, id core.VerifiedExternalIdentity, p core.ExternalProviderPolicy) (bool, error) {
-	_, tenant := core.TenantScopeFrom(ctx)
+	tenant := scope.From(ctx).Tenant != 0
 	if !utf8.ValidString(p.ProviderLabel) || utf8.RuneCountInString(p.ProviderLabel) > 120 || len(p.ProviderID) < 1 || len(p.ProviderID) > 64 || strings.TrimSpace(p.ProviderID) != p.ProviderID || len(id.Subject) < 1 || len(id.Subject) > 255 || strings.TrimSpace(id.Subject) == "" || strings.ContainsAny(id.Subject, "\x00\r\n") || (!tenant && (p.CreateAccounts || p.DefaultRoleID != 0)) || (p.CreateAccounts && p.DefaultRoleID == 0) {
 		return false, core.ErrExternalIdentity
 	}
@@ -149,7 +150,7 @@ func (s *External) jitAuthority(ctx context.Context) (*authority, error) {
 // the actor may not create accounts. Raw role identity is retained so adapters
 // can resolve trusted display labels without changing authorization data.
 func (s *External) Roles(ctx context.Context) ([]domain.Role, error) {
-	if _, ok := core.TenantScopeFrom(ctx); !ok {
+	if scope.From(ctx).Tenant == 0 {
 		return nil, core.ErrExternalIdentity
 	}
 	if _, e := s.actor(ctx, "sso.providers.manage"); e != nil {
@@ -177,7 +178,7 @@ func (s *External) Roles(ctx context.Context) ([]domain.Role, error) {
 
 // ValidateRole accepts a JIT default role only from an actor allowed to grant it.
 func (s *External) ValidateRole(ctx context.Context, id uint) error {
-	if _, ok := core.TenantScopeFrom(ctx); !ok || id == 0 {
+	if scope.From(ctx).Tenant == 0 || id == 0 {
 		return core.ErrExternalIdentity
 	}
 	a, e := s.jitAuthority(ctx)
@@ -195,7 +196,7 @@ func (s *External) ValidateRole(ctx context.Context, id uint) error {
 }
 func (s *External) Policy(ctx context.Context) (core.SSOPolicy, error) { return s.Store.Policy(ctx) }
 func (s *External) ConfigurePolicy(ctx context.Context, p core.SSOPolicy, enabled int) error {
-	if _, ok := core.TenantScopeFrom(ctx); !ok {
+	if scope.From(ctx).Tenant == 0 {
 		return core.ErrExternalIdentity
 	}
 	if _, e := s.actor(ctx, "sso.providers.manage"); e != nil {
@@ -240,7 +241,7 @@ func (s *External) EraseLinks(ctx context.Context, user uint) error { return s.S
 // BreakGlassAccounts returns bounded active explicit administrators plus the
 // selected account, even if it falls outside the first page.
 func (s *External) BreakGlassAccounts(ctx context.Context) ([]core.ExternalAccount, error) {
-	if _, ok := core.TenantScopeFrom(ctx); !ok {
+	if scope.From(ctx).Tenant == 0 {
 		return nil, core.ErrExternalIdentity
 	}
 	if _, e := s.actor(ctx, "sso.providers.manage"); e != nil {

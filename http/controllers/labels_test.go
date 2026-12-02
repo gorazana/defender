@@ -14,6 +14,7 @@ import (
 	"github.com/goravel/framework/foundation"
 
 	corecontracts "github.com/gorazana/core/contracts"
+	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/core/module"
 	"github.com/gorazana/defender/contracts"
 	"github.com/gorazana/defender/domain"
@@ -81,7 +82,7 @@ func accessLabelFixture(t *testing.T) (contractshttp.Context, domain.Role, domai
 		foundation.App = previous
 		module.Reset("core")
 	})
-	ctx := corecontracts.WithTenantScope(context.Background(), corecontracts.TenantScope{TenantID: 1, Connection: "synthetic"})
+	ctx := scope.WithTenant(context.Background(), 1)
 	return accessLabelContext{values: ctx}, role, permission
 }
 

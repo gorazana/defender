@@ -3,19 +3,19 @@ package security
 import (
 	"context"
 	"crypto/rand"
-	"io"
-	"net/mail"
 	corecontracts "github.com/gorazana/core/contracts"
 	coredomain "github.com/gorazana/core/domain"
 	"github.com/gorazana/defender/contracts"
 	"github.com/gorazana/defender/database/repositories"
 	"github.com/gorazana/defender/domain"
+	"io"
+	"net/mail"
 	"strings"
 	"unicode/utf8"
 )
 
 // TenantAccounts implements core/contracts.TenantAccounts. Tenancy calls it
-// under the tenant's operation lock with the tenant's TenantScope.
+// under the tenant's operation lock with the tenant's scope.Scope.
 type TenantAccounts struct {
 	Passwords   contracts.PasswordHasher
 	Definitions []corecontracts.PermissionDefinition

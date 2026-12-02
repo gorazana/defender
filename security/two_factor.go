@@ -15,6 +15,7 @@ import (
 
 	corecontracts "github.com/gorazana/core/contracts"
 	"github.com/gorazana/core/facades"
+	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/core/settings"
 	"github.com/gorazana/defender/contracts"
 	"github.com/gorazana/defender/database/repositories"
@@ -54,8 +55,8 @@ const (
 )
 
 func realmKey(ctx context.Context) string {
-	if scope, ok := corecontracts.TenantScopeFrom(ctx); ok {
-		return fmt.Sprintf("tenant:%d", scope.TenantID)
+	if tenant := scope.From(ctx).Tenant; tenant != 0 {
+		return fmt.Sprintf("tenant:%d", tenant)
 	}
 	return "platform"
 }
@@ -75,7 +76,7 @@ func pendingStamp(ctx context.Context, userID uint) (string, error) {
 // currentCredential reads the account's status and password hash in the
 // realm of ctx (the tenant's own store for a tenant host).
 func currentCredential(ctx context.Context, userID uint) (bool, string, error) {
-	if _, scoped := corecontracts.TenantScopeFrom(ctx); scoped {
+	if scope.From(ctx).Tenant != 0 {
 		users, _, _, _, err := repositories.NewMemberRepositories(ctx)
 		if err != nil {
 			return false, "", err
@@ -212,7 +213,7 @@ func PolicyApplies(ctx context.Context, userID uint) bool {
 // holdsRole reports whether the person holds one of the named roles.
 func holdsRole(ctx context.Context, userID uint, roles map[string]bool) bool {
 	var users contracts.UserRepository = repositories.NewUsers()
-	if _, scoped := corecontracts.TenantScopeFrom(ctx); scoped {
+	if scope.From(ctx).Tenant != 0 {
 		member, _, _, _, err := repositories.NewMemberRepositories(ctx)
 		if err != nil {
 			return true // fail closed

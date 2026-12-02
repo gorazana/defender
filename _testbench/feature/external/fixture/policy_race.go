@@ -5,6 +5,7 @@ import (
 	"fmt"
 	core "github.com/gorazana/core/contracts"
 	"github.com/gorazana/core/facades"
+	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/defender/database/repositories"
 	"github.com/gorazana/defender/domain"
 	"testing"
@@ -17,7 +18,7 @@ import (
 // section, and both operations must queue before either can change eligibility.
 func policyCreationRace(t *testing.T, ctx context.Context, owner uint) {
 	t.Helper()
-	scope, _ := core.TenantScopeFrom(ctx)
+	tenant := scope.From(ctx).Tenant
 	pool, e := facades.Orm().DB()
 	if e != nil {
 		t.Fatal(e)
@@ -27,9 +28,9 @@ func policyCreationRace(t *testing.T, ctx context.Context, owner uint) {
 		t.Fatal(e)
 	}
 	defer control.Close()
-	key := int64(scope.TenantID%1000000000) + 1200000000
-	fn := fmt.Sprintf("sso_policy_pause_%d", scope.TenantID)
-	if _, e = pool.Exec(fmt.Sprintf(`CREATE FUNCTION %s() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.tenant_id = %d THEN PERFORM pg_advisory_xact_lock(%d); END IF; RETURN NEW; END $$`, fn, scope.TenantID, key)); e != nil {
+	key := int64(tenant%1000000000) + 1200000000
+	fn := fmt.Sprintf("sso_policy_pause_%d", tenant)
+	if _, e = pool.Exec(fmt.Sprintf(`CREATE FUNCTION %s() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.tenant_id = %d THEN PERFORM pg_advisory_xact_lock(%d); END IF; RETURN NEW; END $$`, fn, tenant, key)); e != nil {
 		t.Fatal(e)
 	}
 	if _, e = pool.Exec(fmt.Sprintf(`CREATE TRIGGER %s BEFORE INSERT ON member_sso_policy FOR EACH ROW EXECUTE FUNCTION %s()`, fn, fn)); e != nil {

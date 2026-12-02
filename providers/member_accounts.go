@@ -6,6 +6,7 @@ import (
 	corecontracts "github.com/gorazana/core/contracts"
 	"github.com/gorazana/core/facades"
 	corehttp "github.com/gorazana/core/http"
+	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/defender/contracts"
 	"github.com/gorazana/defender/database/repositories"
 	"github.com/gorazana/defender/security"
@@ -20,7 +21,7 @@ type memberAccounts struct{}
 var _ corecontracts.MemberAccounts = memberAccounts{}
 
 func (memberAccounts) build(ctx context.Context) (*usecases.MemberAccounts, error) {
-	if _, ok := corecontracts.TenantScopeFrom(ctx); !ok {
+	if scope.From(ctx).Tenant == 0 {
 		return nil, corecontracts.ErrMemberInviteForbidden
 	}
 	users, roles, permissions, _, err := repositories.NewMemberRepositories(ctx)
@@ -56,7 +57,7 @@ func (m memberAccounts) InviteMember(ctx context.Context, in corecontracts.Membe
 }
 
 func (m memberAccounts) CanManageAccount(ctx context.Context, actor, accountID uint) (bool, error) {
-	if _, ok := corecontracts.TenantScopeFrom(ctx); !ok {
+	if scope.From(ctx).Tenant == 0 {
 		return false, nil
 	}
 	u, err := m.build(ctx)

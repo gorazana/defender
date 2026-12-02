@@ -3,6 +3,7 @@ package providers
 import (
 	"context"
 	c "github.com/gorazana/core/contracts"
+	"github.com/gorazana/core/kernel/scope"
 	"testing"
 )
 
@@ -15,7 +16,7 @@ func TestHelpChecksRejectWrongActorScopeAndCancellation(t *testing.T) {
 			}{
 				{context.Background(), c.NewHelpActor(0, 0, task.Audience, append([]string{task.Ability}, task.RequiresAbilities...), []string{"access"})},
 				{context.Background(), c.NewHelpActor(1, 99, task.Audience, append([]string{task.Ability}, task.RequiresAbilities...), []string{"access"})},
-				{c.WithTenantScope(context.Background(), c.TenantScope{TenantID: 2, Connection: "synthetic"}), c.NewHelpActor(1, 1, task.Audience, append([]string{task.Ability}, task.RequiresAbilities...), []string{"access"})},
+				{scope.WithTenant(context.Background(), 2), c.NewHelpActor(1, 1, task.Audience, append([]string{task.Ability}, task.RequiresAbilities...), []string{"access"})},
 				{context.Background(), c.NewHelpActor(1, 0, task.Audience, append([]string{task.Ability}, task.RequiresAbilities...), nil)},
 			} {
 				done, err := task.Done(test.ctx, test.actor)
@@ -30,7 +31,7 @@ func TestHelpChecksRejectWrongActorScopeAndCancellation(t *testing.T) {
 			}
 			if task.Ability != "" {
 				tenant := uint(1)
-				ctx := c.WithTenantScope(context.Background(), c.TenantScope{TenantID: tenant, Connection: "synthetic"})
+				ctx := scope.WithTenant(context.Background(), scope.TenantID(tenant))
 				if task.Audience == c.HelpPlatformOperator {
 					tenant = 0
 					ctx = context.Background()
@@ -43,7 +44,7 @@ func TestHelpChecksRejectWrongActorScopeAndCancellation(t *testing.T) {
 	}
 }
 func TestHelpCheckPreservesContextAndFailure(t *testing.T) {
-	ctx := c.WithTenantScope(context.Background(), c.TenantScope{TenantID: 7, Connection: "synthetic"})
+	ctx := scope.WithTenant(context.Background(), 7)
 	actor := c.NewHelpActor(3, 7, c.HelpMember, nil, []string{"access"})
 	calls := 0
 	check := helpCheck(c.HelpMember, "", func(got context.Context, a c.HelpActor) (bool, error) {

@@ -39,7 +39,7 @@ type SessionPruneResult struct {
 // SessionPruner ends idle entries of the session index and deletes ended
 // ones past the retention, on the platform and in every tenant. Each tenant
 // is entered through TenantOperations, which acquires its operation lock
-// and installs its TenantScope; the store works in the realm of the context.
+// and installs its scope.Scope; the store works in the realm of the context.
 type SessionPruner struct {
 	Store   contracts.SessionHousekeeping
 	Tenants corecontracts.TenantOperations // optional: platform only without it

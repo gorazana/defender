@@ -4,8 +4,8 @@ package labels
 import (
 	"context"
 
-	corecontracts "github.com/gorazana/core/contracts"
 	corehttp "github.com/gorazana/core/http"
+	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/core/module"
 )
 
@@ -34,7 +34,7 @@ func RoleDescription(ctx context.Context, name, stored string) string {
 }
 
 func ownerLabel(ctx context.Context, name, stored, original, key string) string {
-	if _, tenant := corecontracts.TenantScopeFrom(ctx); !tenant || name != "owner" || stored != original {
+	if scope.From(ctx).Tenant == 0 || name != "owner" || stored != original {
 		return stored
 	}
 	if translated, ok := corehttp.Lookup(ctx, key, nil); ok {

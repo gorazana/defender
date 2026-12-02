@@ -21,6 +21,7 @@ import (
 	corecontracts "github.com/gorazana/core/contracts"
 	coredatabase "github.com/gorazana/core/database"
 	coredomain "github.com/gorazana/core/domain"
+	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/defender/contracts"
 	"github.com/gorazana/defender/domain"
 )
@@ -48,10 +49,10 @@ func (testGrammar) CompileJsonColumnsUpdate(values map[string]any) (map[string]a
 }
 
 func (p memberTestProvider) tenant(ctx context.Context) coredatabase.TenantDB {
-	scope, _ := corecontracts.TenantScopeFrom(ctx)
+	tenant := scope.From(ctx).Tenant
 	// The query carries ctx: the entities' "tenant" global scope reads it.
 	query := goravelgorm.NewQuery(ctx, nil, contractsdatabase.Config{Driver: "sqlite"}, p.orm, testGrammar{sqlite.NewGrammar(nil, "")}, nil, nil, nil, nil)
-	return coredatabase.NewTenantDB(scope.TenantID, "", query, func(fn func(contractsorm.Query) error) error {
+	return coredatabase.NewTenantDB(uint(tenant), "", query, func(fn func(contractsorm.Query) error) error {
 		tx, err := query.BeginTransaction()
 		if err != nil {
 			return err
@@ -65,7 +66,7 @@ func (p memberTestProvider) tenant(ctx context.Context) coredatabase.TenantDB {
 }
 
 func (p memberTestProvider) open(ctx context.Context) (*MemberUsers, *MemberRoles, *MemberPermissions, *MemberAuthorization, error) {
-	if _, ok := corecontracts.TenantScopeFrom(ctx); !ok {
+	if scope.From(ctx).Tenant == 0 {
 		return nil, nil, nil, nil, errors.New("missing scope")
 	}
 	users, roles, permissions, checker := memberRepositories(p.tenant(ctx))
@@ -101,7 +102,7 @@ func memberTestDB(t *testing.T) (memberTestProvider, context.Context, context.Co
 	} {
 		p.exec(t, q)
 	}
-	return p, corecontracts.WithTenantScope(context.Background(), corecontracts.TenantScope{TenantID: 1, Connection: "shared"}), corecontracts.WithTenantScope(context.Background(), corecontracts.TenantScope{TenantID: 2, Connection: "shared"})
+	return p, scope.WithTenant(context.Background(), 1), scope.WithTenant(context.Background(), 2)
 }
 func TestTenantRepositoriesIsolateIdentitiesAndGrants(t *testing.T) {
 	p, a, b := memberTestDB(t)

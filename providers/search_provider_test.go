@@ -21,6 +21,7 @@ import (
 
 	corecontracts "github.com/gorazana/core/contracts"
 	coredomain "github.com/gorazana/core/domain"
+	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/defender/contracts"
 	"github.com/gorazana/defender/database/entities"
 	"github.com/gorazana/defender/domain"
@@ -66,8 +67,8 @@ func (o searchRoleORM) Query() contractsorm.Query {
 type searchRoleDatabases struct{}
 
 func (searchRoleDatabases) TenantDatabase(ctx context.Context) (corecontracts.TenantDatabase, error) {
-	scope, _ := corecontracts.TenantScopeFrom(ctx)
-	return corecontracts.TenantDatabase{Driver: "sqlite", TenantID: scope.TenantID, Connection: scope.Connection}, nil
+	tenant := scope.From(ctx).Tenant
+	return corecontracts.TenantDatabase{Driver: "sqlite", TenantID: uint(tenant), Connection: "synthetic"}, nil
 }
 
 type searchPlatformDirectory struct {
@@ -165,7 +166,7 @@ func TestUsersSearchRoleLabelsTranslateOnlyTrustedDefaults(t *testing.T) {
 			ctx := context.WithValue(context.Background(), searchRoleLocaleKey{}, searchRoleLocale{tc.language, tc.label})
 			actor := corecontracts.SearchActor{UserID: 11, Realm: corecontracts.SearchPlatform}
 			if !tc.platform {
-				ctx = corecontracts.WithTenantScope(ctx, corecontracts.TenantScope{TenantID: 7, Connection: "synthetic"})
+				ctx = scope.WithTenant(ctx, 7)
 				actor.Realm = corecontracts.SearchTenant
 			}
 			exec(`UPDATE member_roles SET name=?,display_name=? WHERE tenant_id=7 AND id=9`, tc.role, tc.stored)

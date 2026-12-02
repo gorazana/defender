@@ -2,8 +2,8 @@ package providers
 
 import (
 	contractshttp "github.com/goravel/framework/contracts/http"
-	corecontracts "github.com/gorazana/core/contracts"
 	"github.com/gorazana/core/facades"
+	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/defender/contracts"
 	"github.com/gorazana/defender/database/repositories"
 	"github.com/gorazana/defender/http/controllers"
@@ -14,7 +14,7 @@ import (
 // ControllerFor creates tenant application dependencies inside the resolver's
 // request lock; landlord requests keep the existing immutable controller graph.
 func ControllerFor(ctx contractshttp.Context) (*controllers.Controller, error) {
-	if _, ok := corecontracts.TenantScopeFrom(ctx); !ok {
+	if scope.From(ctx).Tenant == 0 {
 		return facades.Resolve[*controllers.Controller](ControllerBinding)
 	}
 	users, _, _, _, err := repositories.NewMemberRepositories(ctx)
@@ -33,7 +33,7 @@ func ControllerFor(ctx contractshttp.Context) (*controllers.Controller, error) {
 	return controllers.NewController(register, login, usecases.NewLogout(sessions), usecases.NewCurrentUser(users, sessions), usecases.NewChangePassword(users, passwords, sessions), recovery(users, users, passwords), devices(), twoFactor(users, passwords)).WithAvatars(usecases.Avatars{Store: repositories.AccountStore{}}), nil
 }
 func AdminControllerFor(ctx contractshttp.Context) (*controllers.AdminController, error) {
-	if _, ok := corecontracts.TenantScopeFrom(ctx); !ok {
+	if scope.From(ctx).Tenant == 0 {
 		return facades.Resolve[*controllers.AdminController](AdminControllerBinding)
 	}
 	users, roles, permissions, _, err := repositories.NewMemberRepositories(ctx)

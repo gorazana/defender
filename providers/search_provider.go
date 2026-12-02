@@ -7,6 +7,7 @@ import (
 
 	corecontracts "github.com/gorazana/core/contracts"
 	"github.com/gorazana/core/facades"
+	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/defender/contracts"
 	"github.com/gorazana/defender/database/repositories"
 	"github.com/gorazana/defender/domain"
@@ -19,7 +20,7 @@ const UsersSearchKind = "access.users"
 // searchDirectory returns the realm's account directory: the tenant's own
 // members on a tenant host, the platform's accounts otherwise.
 func searchDirectory(ctx context.Context) (contracts.UserDirectory, error) {
-	if _, scoped := corecontracts.TenantScopeFrom(ctx); scoped {
+	if scope.From(ctx).Tenant != 0 {
 		users, _, _, _, err := repositories.NewMemberRepositories(ctx)
 		return users, err
 	}

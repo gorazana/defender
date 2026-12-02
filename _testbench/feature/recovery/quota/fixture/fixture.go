@@ -9,11 +9,11 @@ import (
 	"testing"
 	"time"
 
-	corecontracts "github.com/gorazana/core/contracts"
+	"app/tests/packages/access/feature/sessions/pruning/fixture"
 	"github.com/gorazana/core/facades"
+	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/defender/contracts"
 	"github.com/gorazana/defender/database/repositories"
-	"app/tests/packages/access/feature/sessions/pruning/fixture"
 	"github.com/gorazana/defender/usecases"
 )
 
@@ -106,7 +106,7 @@ func resetTokens(t *testing.T, ctx context.Context, userID uint) int64 {
 		n   int64
 		err error
 	)
-	if _, scoped := corecontracts.TenantScopeFrom(ctx); scoped {
+	if scope.From(ctx).Tenant != 0 {
 		db, e := facades.TenantDB(ctx)
 		if e != nil {
 			t.Fatal(e)

@@ -5,6 +5,7 @@ import (
 	"errors"
 	c "github.com/gorazana/core/contracts"
 	"github.com/gorazana/core/facades"
+	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/defender/database/entities"
 	"time"
 )
@@ -18,7 +19,7 @@ func (HelpOwnerStatus) HasOwner(ctx context.Context, a c.HelpActor) (bool, error
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
-	if _, ok := c.TenantScopeFrom(ctx); !ok || a.UserID() == 0 || a.TenantID() != 0 || a.Audience() != c.HelpPlatformOperator || !a.Allows("tenancy.tenants.update") || !a.Allows("tenancy.tenants.view") || !a.Enabled("access") {
+	if scope.From(ctx).Tenant == 0 || a.UserID() == 0 || a.TenantID() != 0 || a.Audience() != c.HelpPlatformOperator || !a.Allows("tenancy.tenants.update") || !a.Allows("tenancy.tenants.view") || !a.Enabled("access") {
 		return false, errors.New("owner check not authorized")
 	}
 	t, err := facades.TenantDB(ctx)

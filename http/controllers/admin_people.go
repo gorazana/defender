@@ -10,6 +10,7 @@ import (
 	corecontracts "github.com/gorazana/core/contracts"
 	"github.com/gorazana/core/facades"
 	corehttp "github.com/gorazana/core/http"
+	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/defender/domain"
 	"github.com/gorazana/defender/http/props"
 	"github.com/gorazana/defender/http/requests"
@@ -29,7 +30,7 @@ const (
 // people. A failure is logged: Directory treats a link to a missing account
 // as no link.
 func unlinkPerson(ctx context.Context, accountID, actor uint) {
-	if _, ok := corecontracts.TenantScopeFrom(ctx); !ok {
+	if scope.From(ctx).Tenant == 0 {
 		return
 	}
 	links, err := facades.Resolve[corecontracts.AccountPersonLinks](corecontracts.AccountPersonLinksBinding)
@@ -53,7 +54,7 @@ func (c *AdminController) accountPeople() usecases.AccountPeople {
 // userPerson is the drawer's person record section (nil without a module
 // that keeps people, or outside a tenant).
 func (c *AdminController) userPerson(ctx contractshttp.Context, user *domain.User, manageable bool, view listView) *props.UserPerson {
-	if _, ok := corecontracts.TenantScopeFrom(ctx); !ok {
+	if scope.From(ctx).Tenant == 0 {
 		return nil
 	}
 	people := c.accountPeople()
@@ -94,7 +95,7 @@ func personActor(ctx contractshttp.Context, ability, back string) (uint, contrac
 	if denied != nil {
 		return 0, denied
 	}
-	if _, ok := corecontracts.TenantScopeFrom(ctx); !ok || !facades.Gate(ctx).Allows(ability, nil) {
+	if scope.From(ctx).Tenant == 0 || !facades.Gate(ctx).Allows(ability, nil) {
 		return 0, corehttp.ForbiddenResponse(ctx, corehttp.ResponseOptions{Redirect: back, Namespace: adminNamespace})
 	}
 	return actorID, nil

@@ -6,6 +6,7 @@ import (
 	corecontracts "github.com/gorazana/core/contracts"
 	"github.com/gorazana/core/facades"
 	corehttp "github.com/gorazana/core/http"
+	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/defender/database/repositories"
 	"github.com/gorazana/defender/domain"
 	"github.com/gorazana/defender/usecases"
@@ -27,7 +28,7 @@ func (*TenantAccounts) InvitationsAvailable(ctx context.Context) bool {
 }
 
 func (a *TenantAccounts) InviteOwner(ctx context.Context, input corecontracts.TenantOwnerInput) (uint, error) {
-	if _, ok := corecontracts.TenantScopeFrom(ctx); !ok {
+	if scope.From(ctx).Tenant == 0 {
 		return 0, corecontracts.ErrTenantUnavailable
 	}
 	users, _, _, _, err := repositories.NewMemberRepositories(ctx)

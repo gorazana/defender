@@ -11,6 +11,7 @@ import (
 
 	corecontracts "github.com/gorazana/core/contracts"
 	coredomain "github.com/gorazana/core/domain"
+	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/defender/contracts"
 	"github.com/gorazana/defender/domain"
 )
@@ -80,7 +81,7 @@ func (r memberRequest) same(record contracts.PersonAccount) bool {
 // InviteMember implements corecontracts.MemberAccounts.
 func (m *MemberAccounts) InviteMember(ctx context.Context, in corecontracts.MemberInvite) (corecontracts.MemberInvitation, error) {
 	none := corecontracts.MemberInvitation{}
-	if _, ok := corecontracts.TenantScopeFrom(ctx); !ok {
+	if scope.From(ctx).Tenant == 0 {
 		return none, corecontracts.ErrMemberInviteForbidden
 	}
 	if in.Actor == 0 || m.Allows == nil {
@@ -193,7 +194,9 @@ func (m *MemberAccounts) InviteMember(ctx context.Context, in corecontracts.Memb
 	}
 	mailCtx := ctx
 	if req.locale != "" {
-		mailCtx = corecontracts.WithLocale(ctx, req.locale)
+		mailScope := scope.From(ctx)
+		mailScope.Locale = req.locale
+		mailCtx = scope.With(ctx, mailScope)
 	}
 	if err := m.Invitations.Invite(mailCtx, user, m.Compose(mailCtx)); err != nil {
 		return result, nil
@@ -207,7 +210,7 @@ func (m *MemberAccounts) InviteMember(ctx context.Context, in corecontracts.Memb
 // MemberAccountLinkPermission, the account is inside the actor's authority
 // and it is not the actor's own.
 func (m *MemberAccounts) CanManageAccount(ctx context.Context, actor, accountID uint) (bool, error) {
-	if _, ok := corecontracts.TenantScopeFrom(ctx); !ok || actor == 0 || accountID == 0 || actor == accountID || m.Allows == nil {
+	if scope.From(ctx).Tenant == 0 || actor == 0 || accountID == 0 || actor == accountID || m.Allows == nil {
 		return false, nil
 	}
 	allowed, err := m.Allows(ctx, actor, corecontracts.MemberAccountLinkPermission)

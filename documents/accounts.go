@@ -15,6 +15,7 @@ import (
 
 	corecontracts "github.com/gorazana/core/contracts"
 	"github.com/gorazana/core/facades"
+	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/defender/contracts"
 	"github.com/gorazana/defender/database/repositories"
 	"github.com/gorazana/defender/domain"
@@ -59,7 +60,7 @@ func NewAccounts() *Accounts {
 
 // permitted checks an Access permission for a user in the tenant scope only.
 func (a *Accounts) permitted(ctx context.Context, userID uint, ability string) (bool, error) {
-	if _, ok := corecontracts.TenantScopeFrom(ctx); !ok || userID == 0 {
+	if scope.From(ctx).Tenant == 0 || userID == 0 {
 		return false, nil
 	}
 	checker, err := a.Checker()

@@ -68,11 +68,15 @@ func credentialMatches(request contractshttp.Context, guard string, userID uint,
 // a store failure (PERF-F2), so an outage costs one failing lookup per
 // request instead of one per identity check. It is keyed by the guard's raw
 // session value (and, for a success, the stamp), so a sign-in or sign-out
-// later in the same request is never served a stale answer.
+// later in the same request is never served a stale answer. The permission
+// cache identity and generation bind the result to the current store and
+// account snapshot, including a different physical store for the same tenant.
 type validatedIdentity struct {
-	raw, stamp string
-	userID     uint
-	err        error
+	raw, stamp  string
+	userID      uint
+	err         error
+	permissions *permissionset.Cache
+	generation  uint64
 }
 
 type validatedKey struct{ guard string }
@@ -82,6 +86,10 @@ type validatedKey struct{ guard string }
 func cachedIdentity(request contractshttp.Context, guard, raw string) (id uint, hit bool, err error) {
 	cached, ok := request.Value(validatedKey{guard}).(validatedIdentity)
 	if !ok || cached.raw != raw {
+		return 0, false, nil
+	}
+	current := permissionset.From(request)
+	if cached.permissions != current || (current != nil && cached.generation != current.Generation()) {
 		return 0, false, nil
 	}
 	if cached.err != nil {
@@ -99,7 +107,7 @@ func cachedIdentity(request contractshttp.Context, guard, raw string) (id uint, 
 
 // cacheFailure memoises a store failure for the rest of the request.
 func cacheFailure(request contractshttp.Context, guard, raw string, err error) {
-	request.WithValue(validatedKey{guard}, validatedIdentity{raw: raw, err: err})
+	cacheValidation(request, guard, validatedIdentity{raw: raw, err: err})
 }
 
 // storeFailure turns a store error met while validating a session into the
@@ -147,7 +155,15 @@ func validateSession(request contractshttp.Context, guard, raw string, id uint, 
 
 func cacheIdentity(request contractshttp.Context, guard, raw string, userID uint) {
 	stamp, _ := request.Request().Session().Get(credentialKey(guard)).(string)
-	request.WithValue(validatedKey{guard}, validatedIdentity{raw: raw, stamp: stamp, userID: userID})
+	cacheValidation(request, guard, validatedIdentity{raw: raw, stamp: stamp, userID: userID})
+}
+
+func cacheValidation(request contractshttp.Context, guard string, cached validatedIdentity) {
+	cached.permissions = permissionset.From(request)
+	if cached.permissions != nil {
+		cached.generation = cached.permissions.Generation()
+	}
+	request.WithValue(validatedKey{guard}, cached)
 }
 
 // forgetValidated also drops the request's permission sets (PERF-F4): a

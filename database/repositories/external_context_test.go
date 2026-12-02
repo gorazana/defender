@@ -2,9 +2,10 @@ package repositories
 
 import (
 	"context"
-	core "github.com/gorazana/core/contracts"
 	"testing"
 	"time"
+
+	"github.com/gorazana/core/kernel/scope"
 )
 
 type externalHTTPContext struct{ current context.Context }
@@ -17,12 +18,13 @@ func (c *externalHTTPContext) Context() context.Context    { return c.current }
 func TestExternalOperationContextPreservesCancellationAndSnapshot(t *testing.T) {
 	parent, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	parent = core.WithTenantScope(parent, core.TenantScope{TenantID: 42, Connection: "tenant-store"})
+	want := scope.Scope{Tenant: 42, Unit: "records.case:9@42", Actor: scope.Actor{ID: 7, Kind: scope.User}, Correlation: "request-42", Causation: "event-7", Locale: "fr", TimeZone: "Europe/Paris"}
+	parent = scope.With(parent, want)
 	wrapper := &externalHTTPContext{current: parent}
 	captured := persistenceContext(wrapper)
 	wrapper.current = context.Background()
-	if scope, ok := core.TenantScopeFrom(captured); !ok || scope.TenantID != 42 || scope.Connection != "tenant-store" {
-		t.Fatal("scope values lost")
+	if got := scope.From(captured); got != want {
+		t.Fatalf("scope snapshot = %+v; want %+v", got, want)
 	}
 	cancel()
 	if captured.Err() != context.Canceled {

@@ -67,7 +67,7 @@ func HandleSessionPrune(ctx context.Context, run corecontracts.JobRun) error {
 
 // registerSessionPruning declares the job and its nightly schedule. One
 // platform run covers every tenant: the use case enters each through
-// TenantOperations (operation lock and TenantScope), so a tenant cannot
+// TenantOperations (operation lock and tenant scope), so a tenant cannot
 // switch off the expiry of its own stale sessions.
 func registerSessionPruning() {
 	module.JobTypes("access", corecontracts.JobDefinition{Type: SessionPruneJob, Version: 1, Timeout: 30 * time.Minute, MaxAttempts: 3,

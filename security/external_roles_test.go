@@ -14,6 +14,7 @@ import (
 
 	corecontracts "github.com/gorazana/core/contracts"
 	coredomain "github.com/gorazana/core/domain"
+	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/defender/domain"
 )
 
@@ -81,7 +82,7 @@ func TestExternalRoleLabelsPreserveIDsAndRawRecords(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.WithValue(context.Background(), externalRoleLanguageKey{}, externalRoleLanguage{tc.locale, tc.label})
 			if tc.tenant {
-				ctx = corecontracts.WithTenantScope(ctx, corecontracts.TenantScope{TenantID: 7, Connection: "synthetic"})
+				ctx = scope.WithTenant(ctx, 7)
 			}
 			roles := []domain.Role{{Base: coredomain.Base{ID: 9}, Name: tc.machine, DisplayName: tc.stored,
 				Description: "Unchanged raw description", Permissions: []domain.Permission{{Name: "access.users.view", Module: "access", Description: "View users"}}}}

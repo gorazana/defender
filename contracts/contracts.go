@@ -270,7 +270,7 @@ type AccountSessions interface {
 }
 
 // SessionHousekeeping maintains the session index of the realm in ctx
-// (the landlord's, or the tenant's when ctx carries a TenantScope). Each
+// (the landlord's, or the tenant's when ctx carries a tenant in scope.Scope). Each
 // call touches at most limit entries, so callers repeat it in batches.
 type SessionHousekeeping interface {
 	// ExpireIdle ends open entries last seen before idleBefore (EndedExpired).

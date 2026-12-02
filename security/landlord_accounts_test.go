@@ -7,6 +7,7 @@ import (
 
 	corecontracts "github.com/gorazana/core/contracts"
 	coredomain "github.com/gorazana/core/domain"
+	"github.com/gorazana/core/kernel/errs"
 	"github.com/gorazana/defender/contracts"
 	"github.com/gorazana/defender/domain"
 )
@@ -45,7 +46,7 @@ func TestLandlordAccountDirectoryFailsClosedWithoutBatchCapability(t *testing.T)
 	accounts := LandlordAccounts{Users: usersByEmail{
 		"active@example.test": {Base: coredomain.Base{ID: 7}, Status: domain.StatusActive},
 	}}
-	if got, err := accounts.LandlordAccountsByID(context.Background(), []uint{7}); !errors.Is(err, corecontracts.ErrUnavailable) || len(got) != 0 {
+	if got, err := accounts.LandlordAccountsByID(context.Background(), []uint{7}); errs.KindOf(err) != errs.Unavailable || len(got) != 0 {
 		t.Fatalf("unsupported directory = %#v, %v", got, err)
 	}
 	if id, err := accounts.LandlordUserID(context.Background(), "active@example.test"); err != nil || id != 7 {

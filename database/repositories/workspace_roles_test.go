@@ -13,6 +13,7 @@ import (
 	foundationmock "github.com/goravel/framework/mocks/foundation"
 
 	corecontracts "github.com/gorazana/core/contracts"
+	"github.com/gorazana/core/kernel/scope"
 )
 
 type workspaceRoleLocaleKey struct{}
@@ -81,8 +82,8 @@ func TestWorkspaceActorRoleLabelsUseTrustedDefaultsAndPreserveStoredValues(t *te
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.WithValue(tc.base, workspaceRoleLocaleKey{}, tc.locale)
-			if scope, tenant := corecontracts.TenantScopeFrom(ctx); tenant {
-				p.exec(t, `UPDATE member_roles SET name=?,display_name=? WHERE tenant_id=? AND id=9`, tc.role, tc.stored, scope.TenantID)
+			if tenant := scope.From(ctx).Tenant; tenant != 0 {
+				p.exec(t, `UPDATE member_roles SET name=?,display_name=? WHERE tenant_id=? AND id=9`, tc.role, tc.stored, tenant)
 			} else {
 				p.exec(t, `UPDATE roles SET name=?,display_name=? WHERE id=9`, tc.role, tc.stored)
 			}
