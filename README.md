@@ -977,10 +977,7 @@ singletons:
 | Admin controller | `access.admin_controller` | User, role and permission administration |
 
 - The neutral `security.*` keys are the authoritative provider contracts.
-  `access.landlord_accounts`, `access.tenant_accounts` and
-  `access.member_permissions` remain compatibility aliases to the same
-  instances for applications upgrading from v0.1. New consumers use the
-  constants in `core/contracts`.
+  Consumers use the binding constants in `core/contracts`.
 - `LandlordAccounts.LandlordUserID` finds active accounts for owner selection.
   The additional `LandlordAccountDirectory.LandlordAccountsByID` capability
   reads ID, name, email and status in batches of 500 IDs, always from the

@@ -44,17 +44,12 @@ func TestAuthorizationSeedingRelationsAndBackendLogin(t *testing.T) {
 	app := accessfixture.Boot(t)
 	accessfixture.InstallLocalisation(t, app)
 	// These capabilities must resolve with Defender as the only feature module.
-	// Legacy names retain compatibility while the neutral security keys own
-	// the provider instances and are the contracts used by new consumers.
 	for key, accepts := range map[string]func(any) bool{
 		corecontracts.CurrentIdentityBinding:   func(value any) bool { _, ok := value.(corecontracts.CurrentIdentity); return ok },
 		corecontracts.PermissionCheckerBinding: func(value any) bool { _, ok := value.(corecontracts.PermissionChecker); return ok },
 		corecontracts.LandlordAccountsBinding:  landlordAccountPorts,
-		"access.landlord_accounts":             landlordAccountPorts,
 		corecontracts.TenantAccountsBinding:    func(value any) bool { _, ok := value.(corecontracts.TenantAccounts); return ok },
-		"access.tenant_accounts":               func(value any) bool { _, ok := value.(corecontracts.TenantAccounts); return ok },
 		corecontracts.TenantPermissionsBinding: func(value any) bool { _, ok := value.(corecontracts.TenantPermissionInstaller); return ok },
-		"access.member_permissions":            func(value any) bool { _, ok := value.(corecontracts.TenantPermissionInstaller); return ok },
 	} {
 		value, err := app.Make(key)
 		if err != nil || !accepts(value) {

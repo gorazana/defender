@@ -25,15 +25,7 @@
       "version": "1.0"
     },
     {
-      "capability": "access.landlord_accounts",
-      "version": "1.0"
-    },
-    {
       "capability": "access.member_accounts",
-      "version": "1.0"
-    },
-    {
-      "capability": "access.member_permissions",
       "version": "1.0"
     },
     {
@@ -54,10 +46,6 @@
     },
     {
       "capability": "access.session",
-      "version": "1.0"
-    },
-    {
-      "capability": "access.tenant_accounts",
       "version": "1.0"
     },
     {

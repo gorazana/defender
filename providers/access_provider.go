@@ -36,10 +36,6 @@ import (
 const (
 	ControllerBinding      = "access.controller"
 	AdminControllerBinding = "access.admin_controller"
-	// Compatibility aliases for applications upgrading from Defender v0.1.
-	legacyLandlordAccountsBinding  = "access.landlord_accounts"
-	legacyTenantAccountsBinding    = "access.tenant_accounts"
-	legacyTenantPermissionsBinding = "access.member_permissions"
 )
 
 type AccessProvider struct {
@@ -75,9 +71,6 @@ func (*AccessProvider) Relationship() binding.Relationship {
 			corecontracts.PermissionDirectoryBinding,
 			corecontracts.APIPermissionCatalogueBinding,
 			corecontracts.MemberAccountsBinding,
-			legacyLandlordAccountsBinding,
-			legacyTenantAccountsBinding,
-			legacyTenantPermissionsBinding,
 			ControllerBinding,
 			AdminControllerBinding,
 		},
@@ -154,14 +147,6 @@ func (p *AccessProvider) Register(app foundation.Application) {
 		}
 		return security.LandlordAccounts{Users: users}, nil
 	})
-	// Neutral contracts own the instances; aliases never create another provider.
-	for _, alias := range []struct{ legacy, current string }{
-		{legacyLandlordAccountsBinding, corecontracts.LandlordAccountsBinding},
-		{legacyTenantAccountsBinding, corecontracts.TenantAccountsBinding},
-		{legacyTenantPermissionsBinding, corecontracts.TenantPermissionsBinding},
-	} {
-		app.Singleton(alias.legacy, func(app foundation.Application) (any, error) { return app.Make(alias.current) })
-	}
 	app.Singleton(contracts.UserRepositoryBinding, func(foundation.Application) (any, error) {
 		return repositories.NewUsers(), nil
 	})
