@@ -1073,15 +1073,20 @@ Keep `Factory()` bindings on persistence entities, never on domain types.
 Other modules own their factories in their own `database/factories`.
 Production seeders never call factories.
 
-### Guided Help
+### Help articles
 
-The provider registers the Help guides, articles and tasks `access.invite`,
-`access.mfa` and `access.profile`. English and French articles live in
-`providers/help_articles`; guide anchors stay on the existing controls.
-Completion reads stored data (or an explicit core capability) after
-immutable actor, scope and ability checks; clicking through a guide never
-completes a task. See [Help](https://github.com/elcomware/enterprise-starter/blob/d1e7d9d1d755615f44a76e916f890f6414802610/modules/content/help/README.md) for audience and
-contract semantics.
+The provider contributes the content items `access.invite`, `access.mfa` and
+`access.profile` through `ui.Help`. English and French articles live in
+`providers/help_articles`.
+
+The invitation item points to `access.users.index` and follows that page's
+`access.users.view` permission. The MFA and profile items point to
+`auth.account`, available to a signed-in actor. Core checks the destination's
+`pipeline.RouteRule` for the current request, including the application's Gate
+hooks and current grants.
+
+The coordinated step-5 release removes Help completion tasks and guided
+steps. Modules can keep their own progress logic on their own pages.
 
 ## Testing
 

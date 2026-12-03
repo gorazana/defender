@@ -57,10 +57,6 @@
       "version": "1.0"
     },
     {
-      "capability": "help.tenant_owner_status",
-      "version": "1.0"
-    },
-    {
       "capability": "security.current_identity",
       "version": "1.0"
     },

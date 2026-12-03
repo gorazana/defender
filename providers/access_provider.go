@@ -65,7 +65,6 @@ func (*AccessProvider) Relationship() binding.Relationship {
 			corecontracts.CurrentIdentityBinding,
 			corecontracts.TenantAccountsBinding,
 			corecontracts.LandlordAccountsBinding,
-			corecontracts.HelpTenantOwnerStatusBinding,
 			corecontracts.ExternalIdentitiesBinding,
 			corecontracts.TenantPermissionsBinding,
 			corecontracts.PermissionDirectoryBinding,
@@ -114,10 +113,9 @@ func (p *AccessProvider) Register(app foundation.Application) {
 	pipeline.Middleware.Add(r, pipeline.Stage{When: pipeline.AfterSession, Handler: middleware.RequirePasswordChange(security.PasswordChangeRequired)})
 	pipeline.BodyLimits.Add(r, pipeline.BodyLimit{Route: "POST /account/avatar", Bytes: domain.MaxAvatarBytes + (64 << 10)})
 
-	registerHelp()
+	registerHelp(app)
 	// Sign-in pages show the tenant of a tenant host (AuthLayout).
 	mustRegisterHostTenantPages(app)
-	app.Singleton(corecontracts.HelpTenantOwnerStatusBinding, func(foundation.Application) (any, error) { return repositories.HelpOwnerStatus{}, nil })
 	registerAPIRules(r)
 	i18n.Catalogues.Add(r, i18n.Catalogue{Namespace: "access", Files: p.Catalogue})
 	registerSearch(app)

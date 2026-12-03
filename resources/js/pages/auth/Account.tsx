@@ -72,7 +72,7 @@ export default function Account(props: AccountPage) {
       {tab === 'profile' && <>
       <div className="ui-ws-columns ui-ws-columns-wide">
         <Panel
-          data-ui-guide="access.profile.details" className="ui-profile"
+          className="ui-profile"
           aria-labelledby="profile-title"
         >
           <div className="ui-profile-identity">

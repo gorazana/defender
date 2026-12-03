@@ -59,7 +59,7 @@ export default function TwoFactor(props: TwoFactorPage) {
             <p>{t(props.step === 'external' ? 'access.sso_enrolment_ready' : 'access.sso_enrolment_expired')}</p>
             {errors?.current_password && <Callout tone="danger" role="alert" message={errors.current_password} />}
             {props.step === 'external' ? (
-              <form data-ui-guide="access.mfa.enrol" method="post" action={routes.account_two_factor.start.url()} onSubmit={(event) => {
+              <form method="post" action={routes.account_two_factor.start.url()} onSubmit={(event) => {
                 event.preventDefault()
                 if (!start.processing) start.submit('post', routes.account_two_factor.start.url(), { onFinish: () => start.reset() })
               }}>
@@ -75,7 +75,7 @@ export default function TwoFactor(props: TwoFactorPage) {
           </div>
         )}
         {props.step === 'password' && (
-          <form data-ui-guide="access.mfa.enrol"
+          <form
             className="ui-form"
             method="post"
             action={routes.account_two_factor.start.url()}
@@ -91,7 +91,7 @@ export default function TwoFactor(props: TwoFactorPage) {
           </form>
         )}
         {props.step === 'scan' && (
-          <form data-ui-guide="access.mfa.confirm"
+          <form
             className="ui-form"
             method="post"
             action={routes.account_two_factor.confirm.url()}
@@ -123,7 +123,7 @@ export default function TwoFactor(props: TwoFactorPage) {
           </form>
         )}
         {props.step === 'codes' && (
-          <div data-ui-guide="access.mfa.codes" className="ui-form">
+          <div className="ui-form">
             <h2 id="step-title">{t('access.keep_your_recovery_codes')}</h2>
             <p>{t('access.each_recovery_code_works_once')}</p>
             <RecordList className="ui-recovery-codes" aria-label={t('access.recovery_codes')} rows={props.codes} rowKey={code=>code} renderRow={code=><code>{code}</code>}/>
