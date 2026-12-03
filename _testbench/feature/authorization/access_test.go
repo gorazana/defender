@@ -241,10 +241,7 @@ func TestAuthorizationSeedingRelationsAndBackendLogin(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, declaration := range coredatabase.Seeders.All(registry) {
-		if declaration.Demo {
-			continue
-		}
-		signature := declaration.Seeder.Signature()
+		signature := declaration.Signature()
 		native := app.MakeSeeder().GetSeeder(signature)
 		if native == nil {
 			t.Fatalf("registered production seeder %s is missing", signature)
