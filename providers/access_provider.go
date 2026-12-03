@@ -14,7 +14,6 @@ import (
 	"github.com/gorazana/core/i18n"
 	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/core/module"
-	"github.com/gorazana/core/observe"
 	"github.com/gorazana/core/ui"
 	"github.com/gorazana/defender/access"
 	accessconfig "github.com/gorazana/defender/config"
@@ -50,6 +49,11 @@ type AccessProvider struct {
 	// Catalogue holds resources/lang/<locale>.json, registered as "access".
 	Catalogue fs.FS
 }
+
+var _ module.SensitiveContext = (*AccessProvider)(nil)
+
+// SensitiveContextKeys declares private keys before provider logging can begin.
+func (*AccessProvider) SensitiveContextKeys() []any { return security.LogContextKeys() }
 
 func (*AccessProvider) Relationship() binding.Relationship {
 	return binding.Relationship{
@@ -116,7 +120,6 @@ func (p *AccessProvider) Register(app foundation.Application) {
 	// change page until they choose their own (PWD-01).
 	pipeline.Middleware.Add(r, pipeline.Stage{When: pipeline.AfterSession, Handler: middleware.RequirePasswordChange(security.PasswordChangeRequired)})
 	pipeline.BodyLimits.Add(r, pipeline.BodyLimit{Route: "POST /account/avatar", Bytes: domain.MaxAvatarBytes + (64 << 10)})
-	observe.SensitiveKeys.Add(r, security.LogContextKeys()...)
 
 	registerHelp()
 	// Sign-in pages show the tenant of a tenant host (AuthLayout).

@@ -5,11 +5,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 
+	frameworkconfig "github.com/goravel/framework/config"
 	"github.com/goravel/framework/contracts/binding"
-	"github.com/goravel/framework/contracts/config"
 	"github.com/goravel/framework/contracts/foundation"
 
 	corecontracts "github.com/gorazana/core/contracts"
@@ -78,7 +79,8 @@ func TestAccessIntegrationSelectionPreservesRegistrations(t *testing.T) {
 			for _, present := range []bool{false, true} {
 				t.Run(fmt.Sprintf("registry_present=%t", present), func(t *testing.T) {
 					app := fakes.App(t)
-					cfg := &integrationSelectionConfig{values: map[string]any{"core.capabilities": map[string]any{}}}
+					cfg := frameworkconfig.NewApplication(filepath.Join(t.TempDir(), "missing.env"))
+					cfg.Add("core.capabilities", map[string]any{})
 					app.Instance(binding.Config, cfg)
 					privacy, data, reads := &accessPrivacyRegistry{}, &accessDataRegistry{}, &accessReadRegistry{}
 					ports := &accessIntegrationPorts{values: map[string]any{}}
@@ -194,21 +196,6 @@ func TestIntegrationAccountCallbacksStayWithTheirApplication(t *testing.T) {
 			t.Fatal("password callback crossed applications")
 		}
 	}
-}
-
-type integrationSelectionConfig struct {
-	config.Config
-	values map[string]any
-}
-
-func (c *integrationSelectionConfig) Get(key string, defaults ...any) any {
-	if value, ok := c.values[key]; ok {
-		return value
-	}
-	if len(defaults) != 0 {
-		return defaults[0]
-	}
-	return nil
 }
 
 type accessIntegrationPorts struct{ values map[string]any }

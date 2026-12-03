@@ -1,11 +1,12 @@
 package documents
 
 import (
+	"path/filepath"
 	"reflect"
 	"testing"
 
+	frameworkconfig "github.com/goravel/framework/config"
 	"github.com/goravel/framework/contracts/binding"
-	"github.com/goravel/framework/contracts/config"
 	"github.com/goravel/framework/contracts/foundation"
 	frameworkfoundation "github.com/goravel/framework/foundation"
 
@@ -64,7 +65,8 @@ func TestMemberPermissionsRefuseMissingRegistryBeforeInstalling(t *testing.T) {
 func memberPermissionApp(t *testing.T, permissions ...coresecurity.Permission) foundation.Application {
 	t.Helper()
 	app := fakes.App(t)
-	cfg := &memberPermissionConfig{}
+	cfg := frameworkconfig.NewApplication(filepath.Join(t.TempDir(), "missing.env"))
+	cfg.Add("core.capabilities", map[string]any{})
 	app.Instance(binding.Config, cfg)
 	registry := module.NewRegistry(module.New([]byte(`{"schema":2,"key":"access","package":"example.test/access","version":"1.0.0","core":"^0.8.0","title":"Access","summary":"Permission fixture"}`)))
 	module.Bind(app, registry)
@@ -74,16 +76,4 @@ func memberPermissionApp(t *testing.T, permissions ...coresecurity.Permission) f
 		t.Fatal(err)
 	}
 	return app
-}
-
-type memberPermissionConfig struct{ config.Config }
-
-func (*memberPermissionConfig) Get(key string, defaults ...any) any {
-	if key == "core.capabilities" {
-		return map[string]any{}
-	}
-	if len(defaults) != 0 {
-		return defaults[0]
-	}
-	return nil
 }
