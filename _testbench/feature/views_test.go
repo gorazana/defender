@@ -109,9 +109,9 @@ func TestAuthViewsAreRegisteredWithGoravel(t *testing.T) {
 			t.Fatalf("source exposed %s: %d", requestPath, response.StatusCode)
 		}
 	}
-	accessConfig := facades.ConfigFor("access")
-	accessConfig.Add("access.registration_enabled", true)
-	t.Cleanup(func() { accessConfig.Add("access.registration_enabled", false) })
+	appConfig := app.MakeConfig()
+	appConfig.Add("access.registration_enabled", true)
+	t.Cleanup(func() { appConfig.Add("access.registration_enabled", false) })
 
 	if got := app.MakeConfig().GetString("auth.guards.user.driver"); got != "session" {
 		t.Fatalf("auth guard driver = %q, want session", got)
