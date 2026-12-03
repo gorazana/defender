@@ -113,7 +113,7 @@ func permissionProviderApp(t *testing.T, declarations []coresecurity.Permission)
 	app.Instance(binding.Route, routes)
 	provider := &AccessProvider{
 		Permissions: declarations,
-		Catalogue: fstest.MapFS{"en.json": &fstest.MapFile{Data: []byte(`{}`)}},
+		Catalogue:   fstest.MapFS{"en.json": &fstest.MapFile{Data: []byte(`{}`)}},
 		Routes: []func(route.Router){func(route.Router) {
 			// Register's unrelated route policies need owned endpoints before
 			// Finalize. Route behavior is covered by the existing route suites.

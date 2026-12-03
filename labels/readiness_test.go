@@ -68,7 +68,7 @@ func TestPermissionDescriptionsRequireFinalizedHealthyOwningRegistry(t *testing.
 }
 
 type readinessTranslator struct {
-	text string
+	text  string
 	calls int
 }
 

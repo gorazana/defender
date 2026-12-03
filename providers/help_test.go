@@ -20,14 +20,21 @@ import (
 func TestHelpItemsPreserveContentAndOwnedDestinations(t *testing.T) {
 	f := newHelpFixture(t)
 	items := ui.Help.All(f.registry)
-	want := []struct { key, title, route, path, permission, article string; anyActor bool }{
+	want := []struct {
+		key, title, route, path, permission, article string
+		anyActor                                     bool
+	}{
 		{"access.invite", "access.help_invite_title", "access.users.index", "/admin/users", "access.users.view", "invite", false},
 		{"access.mfa", "access.help_mfa_title", "auth.account", "/account", "", "mfa", true},
 		{"access.profile", "access.help_profile_title", "auth.account", "/account", "", "profile", true},
 	}
-	if len(items) != len(want) { t.Fatalf("Help items = %+v", items) }
+	if len(items) != len(want) {
+		t.Fatalf("Help items = %+v", items)
+	}
 	routes, err := corehttp.ClientRoutes(f.app)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	for i, expected := range want {
 		t.Run(expected.key, func(t *testing.T) {
 			item := items[i]
@@ -44,7 +51,9 @@ func TestHelpItemsPreserveContentAndOwnedDestinations(t *testing.T) {
 			}
 			for _, locale := range []string{"en", "fr"} {
 				body, err := fs.ReadFile(item.Body, locale+".md")
-				if err != nil { t.Fatal(err) }
+				if err != nil {
+					t.Fatal(err)
+				}
 				original, err := fs.ReadFile(helpArticles, "help_articles/"+expected.article+"/"+locale+".md")
 				if err != nil || len(body) == 0 || !bytes.Equal(body, original) {
 					t.Fatalf("%s article was changed or crossed: %v", locale, err)
@@ -56,12 +65,12 @@ func TestHelpItemsPreserveContentAndOwnedDestinations(t *testing.T) {
 
 func TestHelpVisibilityUsesCurrentRoutePermission(t *testing.T) {
 	for _, test := range []struct {
-		name string
-		grants map[string]bool
-		tenant scope.TenantID
-		actor uint
+		name       string
+		grants     map[string]bool
+		tenant     scope.TenantID
+		actor      uint
 		beforeDeny bool
-		want []string
+		want       []string
 	}{
 		{name: "own account without administrative grants", tenant: 7, actor: 31, want: []string{"access.mfa", "access.profile"}},
 		{name: "users page grant", grants: map[string]bool{"access.users.view": true}, tenant: 7, actor: 31, want: []string{"access.invite", "access.mfa", "access.profile"}},
@@ -79,7 +88,9 @@ func TestHelpVisibilityUsesCurrentRoutePermission(t *testing.T) {
 				return nil
 			})
 			got := requestHelp(controller, helpContextFor(t, test.tenant, test.actor)).keys(t)
-			if !slices.Equal(got, test.want) { t.Fatalf("visible Help = %v, want %v", got, test.want) }
+			if !slices.Equal(got, test.want) {
+				t.Fatalf("visible Help = %v, want %v", got, test.want)
+			}
 		})
 	}
 }

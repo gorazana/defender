@@ -9,6 +9,6 @@ import (
 
 func CreateMemberAccountAvatars() coredatabase.ScopedMigration {
 	return coredatabase.ScopedMigration{Signature: "20261126000000_create_member_account_avatars",
-		Up:     func(_ context.Context, s schema.Schema) error { return migrations.CreateAvatarSchema(s, true) },
+		Up: func(_ context.Context, s schema.Schema) error { return migrations.CreateAvatarSchema(s, true) },
 	}
 }
