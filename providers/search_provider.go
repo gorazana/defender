@@ -137,10 +137,10 @@ func accountSubject(app foundation.Application, kind string) subject.Type {
 				return false, nil
 			}
 			if err := ctx.Err(); err != nil {
-				return false, errs.From(err)
+				return false, accountRequestError(err)
 			}
 			if err := coredatabase.FailuresFrom(ctx).Err(); err != nil {
-				return false, errs.From(err)
+				return false, accountRequestError(err)
 			}
 			registry, err := module.Of(app)
 			if err != nil {
@@ -158,14 +158,21 @@ func accountSubject(app foundation.Application, kind string) subject.Type {
 			}
 			allowed := gate.WithContext(ctx).Allows("access.users.view", nil)
 			if err := ctx.Err(); err != nil {
-				return false, errs.From(err)
+				return false, accountRequestError(err)
 			}
 			if err := coredatabase.FailuresFrom(ctx).Err(); err != nil {
-				return false, errs.From(err)
+				return false, accountRequestError(err)
 			}
 			return allowed, nil
 		},
 	}
+}
+
+func accountRequestError(err error) *errs.Error {
+	if typed, ok := err.(*errs.Error); ok && typed != nil {
+		return typed
+	}
+	return errs.Wrap(err, errs.KindOf(err), errs.CodeOf(err))
 }
 
 func accountID(id string) (uint, bool) {
