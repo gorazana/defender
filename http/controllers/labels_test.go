@@ -3,19 +3,20 @@ package controllers
 import (
 	"context"
 	"encoding/json"
-	"errors"
+	"fmt"
 	"os"
 	"reflect"
 	"strings"
 	"testing"
 
-	contractsfoundation "github.com/goravel/framework/contracts/foundation"
 	contractshttp "github.com/goravel/framework/contracts/http"
 	"github.com/goravel/framework/foundation"
 
 	corecontracts "github.com/gorazana/core/contracts"
+	coresecurity "github.com/gorazana/core/contracts/security"
 	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/core/module"
+	"github.com/gorazana/core/testing/fakes"
 	"github.com/gorazana/defender/contracts"
 	"github.com/gorazana/defender/domain"
 	"github.com/gorazana/defender/http/props"
@@ -48,18 +49,6 @@ func (t accessLabelTranslator) Text(ctx context.Context, key string, params map[
 }
 func (accessLabelTranslator) Messages(context.Context, ...string) map[string]string { return nil }
 
-type accessLabelApp struct {
-	contractsfoundation.Application
-	translator accessLabelTranslator
-}
-
-func (a accessLabelApp) Make(key any) (any, error) {
-	if key == corecontracts.TranslatorBinding {
-		return a.translator, nil
-	}
-	return nil, errors.New("unexpected service resolution")
-}
-
 func accessLabelFixture(t *testing.T) (contractshttp.Context, domain.Role, domain.Permission) {
 	t.Helper()
 	raw, err := os.ReadFile("../../resources/lang/en.json")
@@ -70,17 +59,26 @@ func accessLabelFixture(t *testing.T) (contractshttp.Context, domain.Role, domai
 	if err := json.Unmarshal(raw, &translations); err != nil {
 		t.Fatal(err)
 	}
-	previous := foundation.App
-	foundation.App = accessLabelApp{translator: translations}
-	module.Reset("core", "tenancy")
+	app := fakes.App(t)
+	app.Instance(corecontracts.TranslatorBinding, translations)
+	var modules []module.Module
+	for _, key := range []string{"core", "tenancy"} {
+		modules = append(modules, module.New([]byte(fmt.Sprintf(`{"schema":2,"key":%q,"package":"example.test/fixture","version":"0.0.0","core":"^0.8.0","title":"Fixture","summary":"Access label fixture"}`, key))))
+	}
+	registry := module.NewRegistry(modules...)
+	module.Bind(app, registry)
 	permission := domain.Permission{Name: "tenancy.profile.view", Module: "tenancy", Description: "View the current tenant's profile"}
 	permission.ID = 17
-	module.TenantPermissions("tenancy", corecontracts.PermissionDefinition{Name: permission.Name, Module: permission.Module, Description: permission.Description})
+	coresecurity.Declarations.Add(module.For(app, "tenancy"), coresecurity.Permission{Name: permission.Name, Label: permission.Description})
+	if err := registry.Finalize(); err != nil {
+		t.Fatal(err)
+	}
 	role := domain.Role{Name: "owner", DisplayName: "Tenant owner", Description: "Explicit administration permissions for this tenant", Permissions: []domain.Permission{permission}}
 	role.ID = 7
+	previous := foundation.App
+	foundation.App = app
 	t.Cleanup(func() {
 		foundation.App = previous
-		module.Reset("core")
 	})
 	ctx := scope.WithTenant(context.Background(), 1)
 	return accessLabelContext{values: ctx}, role, permission

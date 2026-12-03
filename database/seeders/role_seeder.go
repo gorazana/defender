@@ -28,7 +28,7 @@ func (*RoleSeeder) Run() error {
 		stored[permission.Name] = permission.Module
 	}
 	for _, definition := range permissionSeeder.Definitions {
-		if stored[definition.Name] != definition.Module {
+		if stored[definition.Name] != permissionSeeder.Owner {
 			// Direct Run leaves the module's later CallOnce dependency ordering intact.
 			if err := permissionSeeder.Run(); err != nil {
 				return err

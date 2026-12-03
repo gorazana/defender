@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	contractshttp "github.com/goravel/framework/contracts/http"
 	corecontracts "github.com/gorazana/core/contracts"
+	coresecurity "github.com/gorazana/core/contracts/security"
+	coredatabase "github.com/gorazana/core/database"
 	"github.com/gorazana/core/http/inertiatest"
 	"github.com/gorazana/core/module"
 	"github.com/gorazana/core/workspace"
@@ -237,41 +239,43 @@ func TestAuthorizationSeedingRelationsAndBackendLogin(t *testing.T) {
 		}
 	}
 	access := repositories.NewAuthorization()
-	definitions := append(accessmodule.Permissions(), corecontracts.PermissionDefinition{
-		Name: "reports.definitions.view", Module: "reports", Description: "View module reports",
-	})
-	// Run the installed native permission seeders independently of db:seed,
-	// then use the persisted catalogue to verify the composed administrator.
-	installed, err := module.Current().Snapshot()
+	// Run the registered production seeders independently of db:seed, then
+	// use the persisted catalogue to verify the composed administrator.
+	registry, err := module.Of(app)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, owner := range installed {
-		for _, seeder := range owner.Seeders {
-			if seeder.Phase == module.CatalogueSeeds {
-				native := app.MakeSeeder().GetSeeder(seeder.Signature)
-				if native == nil {
-					t.Fatalf("%s catalogue seeder %s is missing", owner.Key, seeder.Signature)
-				}
-				if err := native.Run(); err != nil {
-					t.Fatalf("seed %s: %v", owner.Key, err)
-				}
-			}
+	for _, declaration := range coredatabase.Seeders.All(registry) {
+		if declaration.Demo {
+			continue
+		}
+		signature := declaration.Seeder.Signature()
+		native := app.MakeSeeder().GetSeeder(signature)
+		if native == nil {
+			t.Fatalf("registered production seeder %s is missing", signature)
+		}
+		if err := native.Run(); err != nil {
+			t.Fatalf("seed %s: %v", signature, err)
 		}
 	}
-	permissionSeeder := &seeders.PermissionSeeder{Definitions: definitions}
+	permissionSeeders := []*seeders.PermissionSeeder{
+		{Owner: "access", Definitions: accessmodule.Permissions()},
+		{Owner: "reports", Definitions: []coresecurity.Permission{{Name: "reports.definitions.view", Label: "View module reports"}}},
+	}
 	for i := 0; i < 2; i++ {
-		if err := permissionSeeder.Run(); err != nil {
-			t.Fatal(err)
+		for _, permissionSeeder := range permissionSeeders {
+			if err := permissionSeeder.Run(); err != nil {
+				t.Fatal(err)
+			}
 		}
 		if err := (&seeders.RoleSeeder{}).Run(); err != nil {
 			t.Fatal(err)
 		}
 	}
 
-	if err := (&seeders.PermissionSeeder{Definitions: []corecontracts.PermissionDefinition{
-		{Name: "reports.definitions.export", Module: "reports", Description: "Export reports"},
-		{Name: "access.users.view", Module: "another_module", Description: "Conflicting owner"},
+	if err := (&seeders.PermissionSeeder{Owner: "reports", Definitions: []coresecurity.Permission{
+		{Name: "reports.definitions.export", Label: "Export reports"},
+		{Name: "access.users.view", Label: "Conflicting owner"},
 	}}).Run(); err == nil {
 		t.Fatal("permission ownership was silently reassigned")
 	}

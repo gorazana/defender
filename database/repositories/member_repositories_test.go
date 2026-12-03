@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	coresecurity "github.com/gorazana/core/contracts/security"
 	"path/filepath"
 	"testing"
 	"time"
@@ -106,7 +107,7 @@ func memberTestDB(t *testing.T) (memberTestProvider, context.Context, context.Co
 }
 func TestTenantRepositoriesIsolateIdentitiesAndGrants(t *testing.T) {
 	p, a, b := memberTestDB(t)
-	defs := []corecontracts.PermissionDefinition{{Name: "access.users.view", Module: "access", Description: "View users"}}
+	defs := []coresecurity.Permission{{Name: "access.users.view", Label: "View users"}}
 	for _, ctx := range []context.Context{a, b} {
 		if err := ensureMemberCatalogue(p.tenant(ctx), defs); err != nil {
 			t.Fatal(err)
@@ -184,7 +185,7 @@ func TestTenantRepositoriesIsolateIdentitiesAndGrants(t *testing.T) {
 }
 func TestTenantProvisionOwnerAndCatalogueAreExplicit(t *testing.T) {
 	p, a, b := memberTestDB(t)
-	defs := []corecontracts.PermissionDefinition{{Name: "access.dashboard.view", Module: "access"}, {Name: "access.users.view", Module: "access"}}
+	defs := []coresecurity.Permission{{Name: "access.dashboard.view"}, {Name: "access.users.view"}}
 	u := &domain.User{Name: "Owner", Email: "owner@example.test", PasswordHash: "hash"}
 	id, err := provisionTenantOwner(p.tenant(a), defs, u)
 	if err != nil {
@@ -210,7 +211,7 @@ func TestTenantProvisionOwnerAndCatalogueAreExplicit(t *testing.T) {
 	if n != 2 {
 		t.Fatalf("catalogue count %d", n)
 	}
-	if err = ensureMemberCatalogue(p.tenant(a), []corecontracts.PermissionDefinition{{Name: "tenancy.tenants.update", Module: "tenancy"}}); err == nil {
+	if err = ensureMemberCatalogue(p.tenant(a), []coresecurity.Permission{{Name: "tenancy.tenants.update"}}); err == nil {
 		t.Fatal("platform permission accepted")
 	}
 	other, _, _, _, _ := p.open(b)
@@ -227,7 +228,7 @@ func TestTenantProvisionOwnerAndCatalogueAreExplicit(t *testing.T) {
 // that owner's sessions.
 func TestTenantOwnerResetStaysInItsTenant(t *testing.T) {
 	p, a, b := memberTestDB(t)
-	defs := []corecontracts.PermissionDefinition{{Name: "access.users.view", Module: "access"}}
+	defs := []coresecurity.Permission{{Name: "access.users.view"}}
 	if _, err := resetTenantOwnerPassword(p.tenant(a), "hash-x"); !errors.Is(err, corecontracts.ErrTenantOwnerMissing) {
 		t.Fatalf("reset without an owner: %v", err)
 	}
@@ -306,7 +307,7 @@ func TestTenantDanglingGrantsAndMatchingIDsCannotCrossTenant(t *testing.T) {
 
 func TestTenantStatusBlocksGrantsAndSignInsAreRecorded(t *testing.T) {
 	p, a, _ := memberTestDB(t)
-	if err := ensureMemberCatalogue(p.tenant(a), []corecontracts.PermissionDefinition{{Name: "access.users.view", Module: "access", Description: "View users"}}); err != nil {
+	if err := ensureMemberCatalogue(p.tenant(a), []coresecurity.Permission{{Name: "access.users.view", Label: "View users"}}); err != nil {
 		t.Fatal(err)
 	}
 	users, roles, permissions, checker, err := p.open(a)
@@ -354,12 +355,12 @@ func TestTenantGrantQueriesRemainConstant(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := ensureMemberCatalogue(p.tenant(a), []corecontracts.PermissionDefinition{
-		{Name: "access.users.view", Module: "access", Description: "View users"},
-		{Name: "access.users.create", Module: "access", Description: "Create users"},
-		{Name: "access.roles.view", Module: "access", Description: "View roles"},
-		{Name: "access.roles.create", Module: "access", Description: "Create roles"},
-		{Name: "access.dashboard.view", Module: "access", Description: "Open the overview"},
+	if err := ensureMemberCatalogue(p.tenant(a), []coresecurity.Permission{
+		{Name: "access.users.view", Label: "View users"},
+		{Name: "access.users.create", Label: "Create users"},
+		{Name: "access.roles.view", Label: "View roles"},
+		{Name: "access.roles.create", Label: "Create roles"},
+		{Name: "access.dashboard.view", Label: "Open the overview"},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -532,7 +533,7 @@ func TestTenantBulkWritesStayInScope(t *testing.T) {
 // provisioning: the new account takes the existing role (R3-REVIEW).
 func TestTenantProvisionOwnerReusesUnheldOwnerRole(t *testing.T) {
 	p, a, _ := memberTestDB(t)
-	defs := []corecontracts.PermissionDefinition{{Name: "access.users.view", Module: "access"}}
+	defs := []coresecurity.Permission{{Name: "access.users.view"}}
 	first, err := provisionTenantOwner(p.tenant(a), defs, &domain.User{Name: "Owner", Email: "owner@example.test", PasswordHash: "hash"})
 	if err != nil {
 		t.Fatal(err)

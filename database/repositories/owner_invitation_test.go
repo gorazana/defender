@@ -2,6 +2,7 @@ package repositories
 
 import (
 	"errors"
+	coresecurity "github.com/gorazana/core/contracts/security"
 	"testing"
 
 	corecontracts "github.com/gorazana/core/contracts"
@@ -12,7 +13,7 @@ import (
 func TestInvitedOwnerRemainsScopedAndCanUseTemporaryPasswordFallback(t *testing.T) {
 	p, ctx, other := memberTestDB(t)
 	db := p.tenant(ctx)
-	definitions := []corecontracts.PermissionDefinition{{Name: "access.dashboard.view", Module: "access"}}
+	definitions := []coresecurity.Permission{{Name: "access.dashboard.view"}}
 	user := &domain.User{Name: "Ada", Email: "ada@example.test", PasswordHash: "synthetic-hash", Status: domain.StatusInvited}
 	if _, err := provisionTenantOwner(db, definitions, user); err != nil {
 		t.Fatal(err)

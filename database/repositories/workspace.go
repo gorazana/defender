@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	corecontracts "github.com/gorazana/core/contracts"
+	"github.com/gorazana/core/facades"
 	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/core/module"
 	"github.com/gorazana/defender/contracts"
@@ -42,7 +43,18 @@ func (a *WorkspaceActors) Find(ctx context.Context, userID uint) (*corecontracts
 	}
 	actor := &corecontracts.WorkspaceActor{ID: user.ID, Name: user.Name, Email: user.Email}
 	if user.AvatarVersion != "" {
-		actor.AvatarURL = module.URL("access.account_avatar.show", module.Params{"version": user.AvatarVersion})
+		registry, err := module.Of(facades.App())
+		if err != nil {
+			return nil, err
+		}
+		route, err := registry.NamedRoute("access.account_avatar.show")
+		if err != nil {
+			return nil, err
+		}
+		actor.AvatarURL, err = route.Build(module.Params{"version": user.AvatarVersion}, nil)
+		if err != nil {
+			return nil, err
+		}
 	}
 	for _, role := range user.Roles {
 		// The shell receives display labels; the role's stored values stay raw.

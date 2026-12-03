@@ -2,6 +2,7 @@ package documents
 
 import (
 	"context"
+	coresecurity "github.com/gorazana/core/contracts/security"
 
 	corecontracts "github.com/gorazana/core/contracts"
 	"github.com/gorazana/defender/database/repositories"
@@ -11,12 +12,12 @@ import (
 // Access's tenant catalogue tables. Registered lists every catalogue
 // declared with module.TenantPermissions.
 type MemberPermissions struct {
-	Registered func() ([]corecontracts.PermissionDefinition, error)
+	Registered func() ([]coresecurity.Permission, error)
 }
 
 var _ corecontracts.TenantPermissionInstaller = MemberPermissions{}
 
-func (p MemberPermissions) Install(ctx context.Context, definitions []corecontracts.PermissionDefinition, grantOwner bool) (int, error) {
+func (p MemberPermissions) Install(ctx context.Context, definitions []coresecurity.Permission, grantOwner bool) (int, error) {
 	return repositories.InstallMemberPermissions(ctx, definitions, grantOwner)
 }
 

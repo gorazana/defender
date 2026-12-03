@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	coresecurity "github.com/gorazana/core/contracts/security"
 	"path/filepath"
 	"testing"
 	"time"
@@ -22,11 +23,11 @@ import (
 const password = "Synthetic-prune-access-519!"
 
 var (
-	ledger = []core.PermissionDefinition{
-		{Name: "ledger.entries.view", Module: "ledger", Description: "View ledger entries"},
-		{Name: "ledger.entries.manage", Module: "ledger", Description: "Manage ledger entries"},
+	ledger = []coresecurity.Permission{
+		{Name: "ledger.entries.view", Label: "View ledger entries"},
+		{Name: "ledger.entries.manage", Label: "Manage ledger entries"},
 	}
-	journal = []core.PermissionDefinition{{Name: "journal.pages.view", Module: "journal", Description: "View journal pages"}}
+	journal = []coresecurity.Permission{{Name: "journal.pages.view", Label: "View journal pages"}}
 )
 
 func TestPrunePermissionsRemovesOneModuleOnly(t *testing.T) {
@@ -52,8 +53,15 @@ func TestPrunePermissionsRemovesOneModuleOnly(t *testing.T) {
 
 	// Landlord: two modules' permissions, each granted to a role and directly
 	// to the operator.
-	if err := coreauthz.SeedPermissions(append(append([]core.PermissionDefinition{}, ledger...), journal...)); err != nil {
-		t.Fatal(err)
+	for _, catalogue := range []struct {
+		owner       string
+		definitions []coresecurity.Permission
+	}{
+		{"ledger", ledger}, {"journal", journal},
+	} {
+		if err := coreauthz.SeedPermissions(catalogue.owner, catalogue.definitions); err != nil {
+			t.Fatal(err)
+		}
 	}
 	var operator entities.User
 	if err := orm.Query().Where("email = ?", "platform@example.test").FirstOrFail(&operator); err != nil {
@@ -63,7 +71,7 @@ func TestPrunePermissionsRemovesOneModuleOnly(t *testing.T) {
 	if err := orm.Query().Create(&role); err != nil {
 		t.Fatal(err)
 	}
-	for _, definition := range append(append([]core.PermissionDefinition{}, ledger...), journal...) {
+	for _, definition := range append(append([]coresecurity.Permission{}, ledger...), journal...) {
 		var permission entities.Permission
 		if err := orm.Query().Where("name = ?", definition.Name).FirstOrFail(&permission); err != nil {
 			t.Fatal(err)
@@ -112,7 +120,7 @@ func TestPrunePermissionsRemovesOneModuleOnly(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, catalogue := range [][]core.PermissionDefinition{ledger, journal} {
+		for _, catalogue := range [][]coresecurity.Permission{ledger, journal} {
 			if _, err := installer.Install(scoped, catalogue, true); err != nil {
 				t.Fatal(err)
 			}

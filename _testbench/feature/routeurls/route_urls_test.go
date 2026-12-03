@@ -7,6 +7,7 @@ import (
 	accessfixture "app/tests/packages/access/feature/fixture"
 	"github.com/gorazana/core/facades"
 	"github.com/gorazana/core/http/featuretest"
+	"github.com/gorazana/core/kernel/errs"
 	"github.com/gorazana/core/module"
 	"github.com/gorazana/defender/database/entities"
 )
@@ -36,8 +37,24 @@ func TestAccessRouteURLsAndCrossOwnerProps(t *testing.T) {
 			t.Fatal(command, err)
 		}
 	}
+	registry, err := module.Of(app)
+	if err != nil {
+		t.Fatal(err)
+	}
+	urlFor := func(name string, params module.Params) string {
+		t.Helper()
+		route, err := registry.NamedRoute(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		url, err := route.Build(params, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return url
+	}
 	client := featuretest.New(t, app.MakeRoute(), "localhost")
-	urls := client.Page(module.URL("access.login.show", nil)).Props["urls"].(map[string]any)
+	urls := client.Page(urlFor("access.login.show", nil)).Props["urls"].(map[string]any)
 	for _, test := range []struct{ role, name, method, path string }{
 		{"auth.login", "access.login.show", "get", "/login"},
 		{"auth.logout", "access.logout.store", "post", "/logout"},
@@ -51,8 +68,8 @@ func TestAccessRouteURLsAndCrossOwnerProps(t *testing.T) {
 		}
 	}
 	client.Login("route-owner@example.test", "Synthetic-route-password-418!")
-	account := client.Page(module.URL("access.account.show", nil))
-	if account.Props["can_view_dashboard"] != true || account.Props["dashboard_url"] != module.URL("core.workspace.home", nil) {
+	account := client.Page(urlFor("access.account.show", nil))
+	if account.Props["can_view_dashboard"] != true || account.Props["dashboard_url"] != urlFor("core.workspace.home", nil) {
 		t.Fatalf("account workspace link = %v, authorized = %v", account.Props["dashboard_url"], account.Props["can_view_dashboard"])
 	}
 	actor := account.Props["shell"].(map[string]any)["actor"].(map[string]any)
@@ -70,18 +87,20 @@ func TestAccessRouteURLsAndCrossOwnerProps(t *testing.T) {
 	if result.RowsAffected != 1 {
 		t.Fatalf("avatar fixture updated %d accounts", result.RowsAffected)
 	}
-	account = client.Page(module.URL("access.account.show", nil))
+	account = client.Page(urlFor("access.account.show", nil))
 	actor = account.Props["shell"].(map[string]any)["actor"].(map[string]any)
-	avatarURL := module.URL("access.account_avatar.show", module.Params{"version": "synthetic-version"})
+	avatarURL := urlFor("access.account_avatar.show", module.Params{"version": "synthetic-version"})
 	if account.Props["avatar_url"] != avatarURL || actor["avatarUrl"] != avatarURL {
 		t.Fatal("account and shell avatar URLs do not use the registered route", account.Props["avatar_url"], actor["avatarUrl"])
 	}
-	users := client.Page(module.URL("access.users.index", nil))
+	users := client.Page(urlFor("access.users.index", nil))
 	// The invitation help article is the Help module's; without it there
 	// is no link.
 	wantHelp := any(nil)
-	if _, registered := module.Current().NamedRoute("help.article_page"); registered {
-		wantHelp = module.URL("help.article_page", module.Params{"article": "access.invite"})
+	if _, err := registry.NamedRoute("help.article_page"); err == nil {
+		wantHelp = urlFor("help.article_page", module.Params{"article": "access.invite"})
+	} else if errs.KindOf(err) != errs.NotFound {
+		t.Fatal(err)
 	}
 	if users.Props["inviteHelpUrl"] != wantHelp {
 		t.Fatalf("users invitation help link = %v", users.Props["inviteHelpUrl"])

@@ -493,6 +493,9 @@ func (c *AdminController) roleForm(ctx contractshttp.Context, frame *corehttp.Fr
 		if err != nil {
 			return corehttp.ErrorResponse(ctx, err, corehttp.ResponseOptions{Redirect: view.URL()})
 		}
+		if err := registry.Err(); err != nil {
+			return corehttp.ErrorResponse(ctx, err, corehttp.ResponseOptions{Redirect: view.URL()})
+		}
 		registered, err := access.Presets(registry)
 		if err != nil {
 			return corehttp.ErrorResponse(ctx, err, corehttp.ResponseOptions{Redirect: view.URL()})

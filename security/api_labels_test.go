@@ -3,18 +3,19 @@ package security_test
 import (
 	"context"
 	"encoding/json"
-	"errors"
+	"fmt"
+	coresecurity "github.com/gorazana/core/contracts/security"
 	"os"
 	"reflect"
 	"strings"
 	"testing"
 
-	foundationcontract "github.com/goravel/framework/contracts/foundation"
 	"github.com/goravel/framework/foundation"
 
 	corecontracts "github.com/gorazana/core/contracts"
 	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/core/module"
+	"github.com/gorazana/core/testing/fakes"
 	"github.com/gorazana/defender/contracts"
 	"github.com/gorazana/defender/domain"
 	"github.com/gorazana/defender/security"
@@ -37,18 +38,6 @@ func (t apiLabelTranslator) Text(ctx context.Context, key string, params map[str
 }
 func (apiLabelTranslator) Messages(context.Context, ...string) map[string]string { return nil }
 
-type apiLabelApp struct {
-	foundationcontract.Application
-	translator apiLabelTranslator
-}
-
-func (a apiLabelApp) Make(key any) (any, error) {
-	if key == corecontracts.TranslatorBinding {
-		return a.translator, nil
-	}
-	return nil, errors.New("unexpected service resolution")
-}
-
 func TestAPICatalogueDisplaysRegisteredDefaultsAndPreservesCustomText(t *testing.T) {
 	translations := apiLabelTranslator{}
 	for _, locale := range []string{"en", "fr"} {
@@ -62,17 +51,24 @@ func TestAPICatalogueDisplaysRegisteredDefaultsAndPreservesCustomText(t *testing
 		}
 		translations[locale] = values
 	}
-	previous := foundation.App
-	foundation.App = apiLabelApp{translator: translations}
-	module.Reset("core", "api")
-	module.TenantPermissions("api",
-		corecontracts.PermissionDefinition{Name: "api.tokens.manage", Module: "api", Description: "Manage tenant API tokens"},
-		corecontracts.PermissionDefinition{Name: "api.service_accounts.manage", Module: "api", Description: "Manage tenant service accounts"},
+	app := fakes.App(t)
+	app.Instance(corecontracts.TranslatorBinding, translations)
+	var modules []module.Module
+	for _, key := range []string{"core", "api"} {
+		modules = append(modules, module.New([]byte(fmt.Sprintf(`{"schema":2,"key":%q,"package":"example.test/fixture","version":"0.0.0","core":"^0.8.0","title":"Fixture","summary":"API label fixture"}`, key))))
+	}
+	registry := module.NewRegistry(modules...)
+	module.Bind(app, registry)
+	coresecurity.Declarations.Add(module.For(app, "api"),
+		coresecurity.Permission{Name: "api.tokens.manage", Label: "Manage tenant API tokens"},
+		coresecurity.Permission{Name: "api.service_accounts.manage", Label: "Manage tenant service accounts"},
 	)
-	t.Cleanup(func() {
-		foundation.App = previous
-		module.Reset("core")
-	})
+	if err := registry.Finalize(); err != nil {
+		t.Fatal(err)
+	}
+	previous := foundation.App
+	foundation.App = app
+	t.Cleanup(func() { foundation.App = previous })
 	for _, tc := range []struct{ locale, label, want string }{
 		{"en", "Studio", "Manage API tokens for your Studio"},
 		{"fr", "Équipe", "Gérer les jetons API de votre Équipe"},
@@ -90,9 +86,9 @@ func TestAPICatalogueDisplaysRegisteredDefaultsAndPreservesCustomText(t *testing
 			ctx := context.WithValue(context.Background(), apiLabelSettingsKey{}, apiLabelSettings{tc.locale, tc.label})
 			ctx = scope.WithTenant(ctx, 1)
 			grants, err := adapter.Available(ctx, user.ID)
-			want := []corecontracts.PermissionDefinition{
-				{Name: "api.service_accounts.manage", Module: "api", Description: custom},
-				{Name: "api.tokens.manage", Module: "api", Description: tc.want},
+			want := []coresecurity.Permission{
+				{Name: "api.service_accounts.manage", Label: custom},
+				{Name: "api.tokens.manage", Label: tc.want},
 			}
 			if err != nil || !reflect.DeepEqual(grants, want) {
 				t.Fatalf("%s catalogue = %#v, %v; want %#v", tc.locale, grants, err, want)

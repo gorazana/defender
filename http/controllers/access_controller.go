@@ -160,14 +160,32 @@ func (c *Controller) CurrentUser(ctx contractshttp.Context) contractshttp.Respon
 	pageProps := props.AccountPage{Name: user.Name, Email: user.Email, Roles: []props.AccountRoleView{}, Permissions: []props.AccountPermissionGroup{}, CanViewDashboard: facades.Gate(ctx).Allows("access.dashboard.view", nil),
 		Security: props.AccountSecurity{ExternalLinksURL: "/api/account/external-identities", EmailVerified: user.EmailVerifiedAt != nil, PasswordChangedAt: isoTime(user.PasswordChangedAt), LastSignInAt: isoTime(user.LastSignInAt),
 			TwoFactor: user.TwoFactorAt != nil, TwoFactorURL: "/account/two-factor", TwoFactorRequired: security.EnrolmentRequired(ctx)}}
+	registry, err := module.Of(facades.App())
+	if err != nil {
+		return corehttp.ErrorResponse(ctx, err, corehttp.ResponseOptions{Redirect: "/", Namespace: "account"})
+	}
 	if pageProps.CanViewDashboard {
-		pageProps.DashboardURL = module.URL("core.workspace.home", nil)
+		route, err := registry.NamedRoute("core.workspace.home")
+		if err != nil {
+			return corehttp.ErrorResponse(ctx, err, corehttp.ResponseOptions{Redirect: "/", Namespace: "account"})
+		}
+		pageProps.DashboardURL, err = route.Build(nil, nil)
+		if err != nil {
+			return corehttp.ErrorResponse(ctx, err, corehttp.ResponseOptions{Redirect: "/", Namespace: "account"})
+		}
 	}
 	accountAPILinks(ctx, &pageProps.Security)
 	if !corecontracts.IsSupportIdentity(user.ID) && !corecontracts.IsAPIIdentity(user.ID) {
 		pageProps.AvatarUploadURL = "/account/avatar"
 		if user.AvatarVersion != "" {
-			pageProps.AvatarURL = module.URL("access.account_avatar.show", module.Params{"version": user.AvatarVersion})
+			route, err := registry.NamedRoute("access.account_avatar.show")
+			if err != nil {
+				return corehttp.ErrorResponse(ctx, err, corehttp.ResponseOptions{Redirect: "/", Namespace: "account"})
+			}
+			pageProps.AvatarURL, err = route.Build(module.Params{"version": user.AvatarVersion}, nil)
+			if err != nil {
+				return corehttp.ErrorResponse(ctx, err, corehttp.ResponseOptions{Redirect: "/", Namespace: "account"})
+			}
 			pageProps.AvatarRemoveURL = "/account/avatar/remove"
 		}
 	}

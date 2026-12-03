@@ -1,19 +1,20 @@
 package seeders_test
 
 import (
-	corecontracts "github.com/gorazana/core/contracts"
+	coresecurity "github.com/gorazana/core/contracts/security"
 	"github.com/gorazana/defender/database/seeders"
 	"testing"
 )
 
 func TestPermissionCatalogueRejectsInvalidAndDuplicateGrants(t *testing.T) {
-	valid := corecontracts.PermissionDefinition{Name: "access.users.view", Module: "access", Description: "View users"}
-	for _, definitions := range [][]corecontracts.PermissionDefinition{
-		{{Name: "users.*", Module: "access", Description: "Wildcard"}},
-		{{Name: "users", Module: "access", Description: "No action"}},
+	valid := coresecurity.Permission{Name: "access.users.view", Label: "View users"}
+	for _, definitions := range [][]coresecurity.Permission{
+		{{Name: "users.*", Label: "Wildcard"}},
+		{{Name: "users", Label: "No action"}},
+		{{Name: "reports.records.view", Label: "Foreign owner"}},
 		{valid, valid},
 	} {
-		if err := (&seeders.PermissionSeeder{Definitions: definitions}).Run(); err == nil {
+		if err := (&seeders.PermissionSeeder{Owner: "access", Definitions: definitions}).Run(); err == nil {
 			t.Fatalf("invalid catalogue reached persistence: %v", err)
 		}
 	}

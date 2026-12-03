@@ -3,17 +3,18 @@ package labels
 import (
 	"context"
 	"encoding/json"
-	"errors"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
 
-	contractsfoundation "github.com/goravel/framework/contracts/foundation"
 	"github.com/goravel/framework/foundation"
 
 	corecontracts "github.com/gorazana/core/contracts"
+	coresecurity "github.com/gorazana/core/contracts/security"
 	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/core/module"
+	"github.com/gorazana/core/testing/fakes"
 )
 
 type labelContextKey struct{}
@@ -36,18 +37,6 @@ func (t testTranslator) Text(ctx context.Context, key string, params map[string]
 }
 func (testTranslator) Messages(context.Context, ...string) map[string]string { return nil }
 
-type labelApp struct {
-	contractsfoundation.Application
-	translator testTranslator
-}
-
-func (a *labelApp) Make(key any) (any, error) {
-	if key == corecontracts.TranslatorBinding {
-		return a.translator, nil
-	}
-	return nil, errors.New("unexpected service resolution")
-}
-
 func labelFixture(t *testing.T) {
 	t.Helper()
 	translator := testTranslator{messages: map[string]map[string]string{}}
@@ -62,18 +51,23 @@ func labelFixture(t *testing.T) {
 		}
 		translator.messages[locale] = values
 	}
+	app := fakes.App(t)
+	app.Instance(corecontracts.TranslatorBinding, translator)
+	var modules []module.Module
+	for _, key := range []string{"core", "tenancy", "backup", "directory"} {
+		modules = append(modules, module.New([]byte(fmt.Sprintf(`{"schema":2,"key":%q,"package":"example.test/fixture","version":"0.0.0","core":"^0.8.0","title":"Fixture","summary":"Permission label fixture"}`, key))))
+	}
+	registry := module.NewRegistry(modules...)
+	module.Bind(app, registry)
+	coresecurity.Declarations.Add(module.For(app, "tenancy"), coresecurity.Permission{Name: "tenancy.tenants.view", Label: "View and manage the tenant directory"})
+	coresecurity.Declarations.Add(module.For(app, "backup"), coresecurity.Permission{Name: "backup.platform_backups.manage", Label: "Manage platform tenant backups"})
+	coresecurity.Declarations.Add(module.For(app, "directory"), coresecurity.Permission{Name: "directory.organisations.manage", Label: "Manage organisations"})
+	if err := registry.Finalize(); err != nil {
+		t.Fatal(err)
+	}
 	previous := foundation.App
-	foundation.App = &labelApp{translator: translator}
-	module.Reset("core", "tenancy", "backup", "directory")
-	module.Current().ObservePermissions([]corecontracts.PermissionDefinition{
-		{Name: "tenancy.tenants.view", Module: "tenancy", Description: "View and manage the tenant directory"},
-		{Name: "backup.platform_backups.manage", Module: "backup", Description: "Manage platform tenant backups"},
-	})
-	module.TenantPermissions("directory", corecontracts.PermissionDefinition{Name: "directory.organisations.manage", Module: "directory", Description: "Manage organisations"})
-	t.Cleanup(func() {
-		foundation.App = previous
-		module.Reset("core")
-	})
+	foundation.App = app
+	t.Cleanup(func() { foundation.App = previous })
 }
 
 func readerContext(locale, singular, plural string, tenant bool) context.Context {

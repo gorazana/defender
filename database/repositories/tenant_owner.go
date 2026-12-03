@@ -2,6 +2,7 @@ package repositories
 
 import (
 	"context"
+	coresecurity "github.com/gorazana/core/contracts/security"
 	"time"
 
 	corecontracts "github.com/gorazana/core/contracts"
@@ -16,7 +17,7 @@ import (
 // ProvisionTenantOwner atomically creates the owner and their explicit
 // tenant grants. It refuses while an account holds the owner role, so it
 // never replaces an existing owner's password.
-func ProvisionTenantOwner(ctx context.Context, definitions []corecontracts.PermissionDefinition, user *domain.User) (uint, error) {
+func ProvisionTenantOwner(ctx context.Context, definitions []coresecurity.Permission, user *domain.User) (uint, error) {
 	defer grantsChanged(ctx)
 	db, err := facades.TenantDB(ctx)
 	if err != nil {
@@ -25,7 +26,7 @@ func ProvisionTenantOwner(ctx context.Context, definitions []corecontracts.Permi
 	return provisionTenantOwner(db, definitions, user)
 }
 
-func provisionTenantOwner(db coredatabase.TenantDB, definitions []corecontracts.PermissionDefinition, user *domain.User) (uint, error) {
+func provisionTenantOwner(db coredatabase.TenantDB, definitions []coresecurity.Permission, user *domain.User) (uint, error) {
 	if err := ensureMemberCatalogue(db, definitions); err != nil {
 		return 0, err
 	}

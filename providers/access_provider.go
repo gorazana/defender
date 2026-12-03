@@ -7,6 +7,7 @@ import (
 
 	corecontracts "github.com/gorazana/core/contracts"
 	"github.com/gorazana/core/contracts/audit"
+	coresecurity "github.com/gorazana/core/contracts/security"
 	"github.com/gorazana/core/facades"
 	corehttp "github.com/gorazana/core/http"
 	"github.com/gorazana/core/http/pipeline"
@@ -43,8 +44,8 @@ const (
 )
 
 type AccessProvider struct {
-	Permissions         []corecontracts.PermissionDefinition
-	LandlordPermissions []corecontracts.PermissionDefinition
+	Permissions         []coresecurity.Permission
+	LandlordPermissions []coresecurity.Permission
 	Routes              []func(route.Router)
 	// Catalogue holds resources/lang/<locale>.json, registered as "access".
 	Catalogue fs.FS
@@ -119,7 +120,7 @@ func (p *AccessProvider) Register(app foundation.Application) {
 
 	registerHelp()
 	// Sign-in pages show the tenant of a tenant host (AuthLayout).
-	corehttp.ShowHostTenantOn("access/auth/")
+	mustRegisterHostTenantPages(app)
 	app.Singleton(corecontracts.HelpTenantOwnerStatusBinding, func(foundation.Application) (any, error) { return repositories.HelpOwnerStatus{}, nil })
 	registerAPIRules(r)
 	i18n.Catalogues.Add(r, i18n.Catalogue{Namespace: "access", Files: p.Catalogue})
@@ -132,7 +133,7 @@ func (p *AccessProvider) Register(app foundation.Application) {
 		corecontracts.SettingDefinition{Key: security.TwoFactorRolesSetting, Type: corecontracts.SettingString, Default: "", Max: 500,
 			Scopes: []string{corecontracts.SettingPlatform, corecontracts.SettingTenant}, Update: "access.security_policy.manage"})
 	app.Singleton(corecontracts.TenantPermissionsBinding, func(foundation.Application) (any, error) {
-		return documents.MemberPermissions{Registered: func() ([]corecontracts.PermissionDefinition, error) { return module.Current().TenantPermissionList() }}, nil
+		return documents.MemberPermissions{Registered: func() ([]coresecurity.Permission, error) { return module.Current().TenantPermissionList() }}, nil
 	})
 	p.registerLifecycle(r)
 	app.Singleton(corecontracts.CurrentIdentityBinding, func(app foundation.Application) (any, error) { return app.Make(contracts.SessionBinding) })
@@ -202,12 +203,17 @@ func (p *AccessProvider) Register(app foundation.Application) {
 func (p *AccessProvider) Boot(app foundation.Application) {
 	mustValidateRolePresets(app)
 	security.RegisterMemberGuard(app.MakeAuth())
-	if err := p.bootPermissions(app); err != nil {
-		panic(err)
-	}
+	p.mustInstallPermissions(app)
 	middleware.RegisterRateLimiters(app.MakeRateLimiter())
 	security.RequireEnrolment(app.MakeGate())
 	if err := bootWorkspace(app); err != nil {
+		panic(err)
+	}
+}
+
+// mustRegisterHostTenantPages runs only during provider registration.
+func mustRegisterHostTenantPages(app foundation.Application) {
+	if err := corehttp.ShowHostTenantOn(app, "access/auth/"); err != nil {
 		panic(err)
 	}
 }
@@ -217,6 +223,9 @@ func (p *AccessProvider) Boot(app foundation.Application) {
 func mustValidateRolePresets(app foundation.Application) {
 	registry, err := module.Of(app)
 	if err != nil {
+		panic(err)
+	}
+	if err := registry.Err(); err != nil {
 		panic(err)
 	}
 	if _, err := access.Presets(registry); err != nil {
@@ -365,6 +374,12 @@ func recovery(users contracts.UserRepository, _ contracts.UserDirectory, passwor
 		Tokens: repositories.AccountStore{}, Detach: security.DetachAccountSend}
 }
 
+func (p *AccessProvider) mustInstallPermissions(app foundation.Application) {
+	if err := p.bootPermissions(app); err != nil {
+		panic(err)
+	}
+}
+
 func (p *AccessProvider) bootPermissions(app foundation.Application) error {
 	session, err := app.Make(contracts.SessionBinding)
 	if err != nil {
@@ -374,7 +389,6 @@ func (p *AccessProvider) bootPermissions(app foundation.Application) error {
 	if err != nil {
 		return err
 	}
-	gates.RegisterPermissions(app.MakeGate(), p.Permissions,
+	return gates.RegisterPermissions(app, app.MakeGate(), "access", p.Permissions,
 		session.(contracts.Session), checker.(corecontracts.PermissionChecker), app.MakeLog())
-	return nil
 }

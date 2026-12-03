@@ -17,7 +17,7 @@ func (p *AccessProvider) registerLifecycle(r extension.Registrar) {
 	// so tenant:permissions also brings older tenants up to date.
 	module.TenantPermissions("access", p.Permissions...)
 	database.Seeders.Add(r,
-		database.Seeder{Seeder: &seeders.PermissionSeeder{Definitions: p.LandlordPermissions}},
+		database.Seeder{Seeder: &seeders.PermissionSeeder{Owner: "access", Definitions: p.LandlordPermissions}},
 		database.Seeder{Seeder: &seeders.RoleSeeder{}},
 		database.Seeder{Seeder: &seeders.UserSeeder{}},
 		database.Seeder{Seeder: &seeders.DatabaseSeeder{Permissions: p.LandlordPermissions}},

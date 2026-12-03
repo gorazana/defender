@@ -2,6 +2,7 @@ package twofactor_test
 
 import (
 	"fmt"
+	coresecurity "github.com/gorazana/core/contracts/security"
 	"net/url"
 	"path/filepath"
 	"strings"
@@ -297,7 +298,7 @@ func TestTwoFactor(t *testing.T) {
 		t.Fatal(e)
 	}
 	installer, _ := facades.Resolve[corecontracts.TenantPermissionInstaller](corecontracts.TenantPermissionsBinding)
-	if _, e = installer.Install(requiredScope, []corecontracts.PermissionDefinition{{Name: "sso.providers.manage", Module: "sso"}}, true); e != nil {
+	if _, e = installer.Install(requiredScope, []coresecurity.Permission{{Name: "sso.providers.manage"}}, true); e != nil {
 		t.Fatal(e)
 	}
 	var recoveryID uint
