@@ -2,15 +2,14 @@ package routes
 
 import (
 	"github.com/goravel/framework/contracts/route"
-	"github.com/gorazana/core/facades"
 	corehttp "github.com/gorazana/core/http"
 	"github.com/gorazana/defender/http/controllers"
 	accessmiddleware "github.com/gorazana/defender/http/middleware"
 )
 
 // Api registers JSON endpoints. These use the session cookie and CSRF protection.
-func Api() {
-	facades.Route().Prefix("/api").Middleware(corehttp.SecurityHeaders()).Group(func(router route.Router) {
+func Api(routes route.Router) {
+	routes.Prefix("/api").Middleware(corehttp.SecurityHeaders()).Group(func(router route.Router) {
 		router.Middleware(accessmiddleware.Throttle("access.register")).Post("/register", accessHandler((*controllers.Controller).Register)).Name("access.api_registration.store")
 		router.Middleware(accessmiddleware.Throttle("access.login")).Post("/login", accessHandler((*controllers.Controller).Login)).Name("access.api_login.store")
 		router.Middleware(accessmiddleware.Throttle("access.two_factor")).Post("/login/two-factor", accessHandler((*controllers.Controller).TwoFactorChallenge)).Name("access.api_login_two_factor.store")

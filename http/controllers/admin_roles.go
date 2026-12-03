@@ -1,9 +1,9 @@
 package controllers
 
 import (
+	corecontracts "github.com/gorazana/core/contracts"
 	"net/url"
 	"sort"
-	corecontracts "github.com/gorazana/core/contracts"
 	"strconv"
 	"strings"
 	"time"
@@ -14,6 +14,7 @@ import (
 	"github.com/gorazana/core/facades"
 	corehttp "github.com/gorazana/core/http"
 	"github.com/gorazana/core/module"
+	"github.com/gorazana/defender/access"
 	"github.com/gorazana/defender/contracts"
 	"github.com/gorazana/defender/domain"
 	"github.com/gorazana/defender/http/props"
@@ -488,7 +489,11 @@ func (c *AdminController) roleForm(ctx contractshttp.Context, frame *corehttp.Fr
 	// when the current actor may grant every permission it would select.
 	var presetOptions []props.RolePresetView
 	if role == nil {
-		registered, err := module.Current().RolePresetList()
+		registry, err := module.Of(facades.App())
+		if err != nil {
+			return corehttp.ErrorResponse(ctx, err, corehttp.ResponseOptions{Redirect: view.URL()})
+		}
+		registered, err := access.Presets(registry)
 		if err != nil {
 			return corehttp.ErrorResponse(ctx, err, corehttp.ResponseOptions{Redirect: view.URL()})
 		}

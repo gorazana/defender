@@ -15,12 +15,8 @@ import (
 // It is optional: without a privacy registry it registers nothing.
 type AccessPrivacyProvider struct{}
 
-func (*AccessPrivacyProvider) EnabledWithBindings() []string {
-	return []string{corecontracts.PrivacyRegistryBinding}
-}
-
 func (*AccessPrivacyProvider) Relationship() binding.Relationship {
-	return binding.Relationship{Dependencies: []string{corecontracts.PrivacyRegistryBinding}}
+	return binding.Relationship{}
 }
 
 func (*AccessPrivacyProvider) Register(foundation.Application) {}
@@ -43,8 +39,8 @@ func AccountPersonalData() corecontracts.PersonalDataProvider {
 		Kinds: []string{corecontracts.PrivacySubjectAccount}, Order: 100, Export: data.Export, Erase: erase, Holds: data.Holds}
 }
 
-func (*AccessPrivacyProvider) Boot(foundation.Application) {
-	registry, err := facades.Resolve[corecontracts.PrivacyRegistry](corecontracts.PrivacyRegistryBinding)
+func (*AccessPrivacyProvider) Boot(app foundation.Application) {
+	registry, err := resolve[corecontracts.PrivacyRegistry](app, corecontracts.PrivacyRegistryBinding)
 	if err != nil {
 		return
 	}

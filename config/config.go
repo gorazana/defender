@@ -1,9 +1,8 @@
 package config
 
-import "github.com/gorazana/core/facades"
+import "github.com/goravel/framework/contracts/config"
 
-func Register() {
-	config := facades.ConfigFor("access")
+func Register(config config.Config) {
 	config.Add("access.registration_enabled", config.Env("AUTH_REGISTRATION_ENABLED", false))
 	config.Add("auth", map[string]any{
 		"defaults": map[string]any{

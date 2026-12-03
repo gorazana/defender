@@ -14,7 +14,7 @@ type AccessReadSourcesProvider struct{}
 
 func (*AccessReadSourcesProvider) Relationship() binding.Relationship {
 	return binding.Relationship{
-		Dependencies: []string{corecontracts.ReadSourceRegistryBinding, corecontracts.PermissionCheckerBinding},
+		Dependencies: []string{corecontracts.PermissionCheckerBinding},
 	}
 }
 
@@ -28,8 +28,4 @@ func (*AccessReadSourcesProvider) Boot(app foundation.Application) {
 	if err := registry.RegisterSource(documents.NewAccounts()); err != nil {
 		panic(err)
 	}
-}
-
-func (*AccessReadSourcesProvider) EnabledWithBindings() []string {
-	return []string{corecontracts.ReadSourceRegistryBinding}
 }

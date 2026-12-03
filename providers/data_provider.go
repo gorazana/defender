@@ -23,7 +23,7 @@ type AccessDataProvider struct{}
 
 func (*AccessDataProvider) Relationship() binding.Relationship {
 	return binding.Relationship{
-		Dependencies: []string{corecontracts.DataRegistryBinding, corecontracts.PermissionCheckerBinding},
+		Dependencies: []string{corecontracts.PermissionCheckerBinding},
 	}
 }
 
@@ -42,10 +42,6 @@ func (*AccessDataProvider) Boot(app foundation.Application) {
 	if err := registry.RegisterExportSource(accounts.Export()); err != nil {
 		panic(err)
 	}
-}
-
-func (*AccessDataProvider) EnabledWithBindings() []string {
-	return []string{corecontracts.DataRegistryBinding}
 }
 
 // inviteImported emails invitations to accounts an import created. The
