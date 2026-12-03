@@ -99,6 +99,14 @@
   ],
   "requires": [
     {
+      "capability": "access.password_hasher",
+      "range": "^1"
+    },
+    {
+      "capability": "security.permission_checker",
+      "range": "^1"
+    },
+    {
       "capability": "workspace.registry",
       "range": "^1"
     },

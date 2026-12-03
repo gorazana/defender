@@ -32,3 +32,34 @@ func TestManifestUsesFinalSchemaAndPreservesOwnedStores(t *testing.T) {
 		}
 	}
 }
+
+func TestManifestDeclaresOptionalIntegrationsAndSharedPermissionUse(t *testing.T) {
+	file, err := os.Open("module.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	metadata, err := manifest.Decode(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for capability, optional := range map[string]bool{
+		"privacy.registry":            true,
+		"data.registry":               true,
+		"read_sources.registry":       true,
+		"security.permission_checker": false,
+		"access.password_hasher":      false,
+	} {
+		t.Run(capability, func(t *testing.T) {
+			for _, required := range metadata.Requires {
+				if required.Capability == capability {
+					if required.Range != "^1" || required.Optional != optional {
+						t.Fatalf("integration requirement = %+v; optional = %t", required, optional)
+					}
+					return
+				}
+			}
+			t.Fatalf("missing integration requirement %s", capability)
+		})
+	}
+}

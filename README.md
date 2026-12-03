@@ -1014,8 +1014,16 @@ singletons:
   lifecycle in `providers/lifecycle.go`.
 - `TenantPermissionInstaller` is bound by `AccessProvider`, so generated
   tenant modules can install their catalogues without Documentation.
-  `AccessDocumentsProvider` (needs Documentation), `AccessDataProvider` (needs
-  Data) and `AccessPrivacyProvider` (needs Privacy) are optional.
+  `AccessReadSourcesProvider`, `AccessDataProvider` and
+  `AccessPrivacyProvider` implement `module.Integration`. Their `Integrates()`
+  declarations name optional manifest requirements. `Registry.Providers` omits
+  the whole provider when its registry capability is unavailable; a selected
+  provider refuses boot if its actual registry binding is missing or broken.
+  `AccessDataProvider` declares `access.password_hasher ^1` as a required
+  capability because its callbacks consume the hasher bound by another
+  provider. Custom personal-data registration calls `AccountPersonalData(app)`
+  with the owning application; its account-person unlink callback resolves
+  through that application and preserves typed operation errors.
 - The same port removes a module's catalogue for `module:purge`.
   `Prunable(ctx, module)` counts the permission rows that module owns in the
   organisation in `ctx` and the role and user grants that name them;

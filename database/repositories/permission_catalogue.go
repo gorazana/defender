@@ -3,8 +3,11 @@ package repositories
 import (
 	"strings"
 
+	"github.com/goravel/framework/contracts/foundation"
+
 	coreauthz "github.com/gorazana/core/authz"
 	coresecurity "github.com/gorazana/core/contracts/security"
+	"github.com/gorazana/core/module"
 )
 
 // permissionOwner reads the namespace; every write boundary validates the full
@@ -12,6 +15,23 @@ import (
 func permissionOwner(name string) string {
 	owner, _, _ := strings.Cut(name, ".")
 	return owner
+}
+
+func registeredTenancyPermissions(app foundation.Application) (map[string]bool, error) {
+	registry, err := module.Of(app)
+	if err != nil {
+		return nil, err
+	}
+	if err := registry.Err(); err != nil {
+		return nil, err
+	}
+	trusted := make(map[string]bool)
+	for _, permission := range coresecurity.Declarations.All(registry) {
+		if permission.Available != coresecurity.InstallationOnly && permissionOwner(permission.Name) == "tenancy" {
+			trusted[permission.Name] = true
+		}
+	}
+	return trusted, nil
 }
 
 func registeredPermissionAllowed(d coresecurity.Permission, trustedTenancy map[string]bool) bool {

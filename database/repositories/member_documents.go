@@ -3,16 +3,17 @@ package repositories
 import (
 	"context"
 	"errors"
-	coresecurity "github.com/gorazana/core/contracts/security"
 	"strings"
 	"time"
 
+	"github.com/goravel/framework/contracts/foundation"
+
 	coreauthz "github.com/gorazana/core/authz"
 	corecontracts "github.com/gorazana/core/contracts"
+	coresecurity "github.com/gorazana/core/contracts/security"
 	coredatabase "github.com/gorazana/core/database"
 	coredomain "github.com/gorazana/core/domain"
 	"github.com/gorazana/core/facades"
-	"github.com/gorazana/core/module"
 	"github.com/gorazana/defender/contracts"
 	"github.com/gorazana/defender/database/entities"
 	"github.com/gorazana/defender/database/mappers"
@@ -38,10 +39,10 @@ func InstallMemberPermissions(ctx context.Context, definitions []coresecurity.Pe
 }
 
 // InstallRegisteredPermissions installs every registered tenant catalogue
-// (module.TenantPermissions) in the tenant in ctx, Access's own tenant
+// from security.Declarations in the tenant in ctx, Access's own tenant
 // catalogue included, in one transaction. It is idempotent; grantOwner adds
 // them to the provisioned owner role only and never removes a grant.
-func InstallRegisteredPermissions(ctx context.Context, definitions []coresecurity.Permission, grantOwner bool) (int, error) {
+func InstallRegisteredPermissions(ctx context.Context, app foundation.Application, definitions []coresecurity.Permission, grantOwner bool) (int, error) {
 	defer grantsChanged(ctx)
 	// Tenancy also owns tenant-profile capabilities. Admit only the exact
 	// tenant definitions its provider registered, keeping its landlord
@@ -51,15 +52,11 @@ func InstallRegisteredPermissions(ctx context.Context, definitions []coresecurit
 		if permissionOwner(definition.Name) != "tenancy" {
 			continue
 		}
-		registered, err := module.Current().TenantPermissionList()
+		registered, err := registeredTenancyPermissions(app)
 		if err != nil {
 			return 0, err
 		}
-		for _, allowed := range registered {
-			if permissionOwner(allowed.Name) == "tenancy" {
-				trustedTenancy[allowed.Name] = true
-			}
-		}
+		trustedTenancy = registered
 		break
 	}
 	for _, d := range definitions {

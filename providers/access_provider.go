@@ -132,8 +132,8 @@ func (p *AccessProvider) Register(app foundation.Application) {
 			Scopes: []string{corecontracts.SettingPlatform, corecontracts.SettingTenant}, Update: "access.security_policy.manage"},
 		corecontracts.SettingDefinition{Key: security.TwoFactorRolesSetting, Type: corecontracts.SettingString, Default: "", Max: 500,
 			Scopes: []string{corecontracts.SettingPlatform, corecontracts.SettingTenant}, Update: "access.security_policy.manage"})
-	app.Singleton(corecontracts.TenantPermissionsBinding, func(foundation.Application) (any, error) {
-		return documents.MemberPermissions{Registered: func() ([]coresecurity.Permission, error) { return module.Current().TenantPermissionList() }}, nil
+	app.Singleton(corecontracts.TenantPermissionsBinding, func(app foundation.Application) (any, error) {
+		return documents.MemberPermissions{App: app}, nil
 	})
 	p.registerLifecycle(r)
 	app.Singleton(corecontracts.CurrentIdentityBinding, func(app foundation.Application) (any, error) { return app.Make(contracts.SessionBinding) })
@@ -268,7 +268,7 @@ func newAdminController(app foundation.Application) (any, error) {
 		usecases.NewManageUsers(users, roles, permissions, passwords),
 		usecases.NewManageRoles(users, roles, permissions),
 		usecases.NewPermissionCatalogue(permissions),
-		recovery(users.(contracts.UserRepository), users, passwords),
+		recovery(users.(contracts.UserRepository), passwords),
 		twoFactor(users.(contracts.UserRepository), passwords),
 	), nil
 }
@@ -350,7 +350,7 @@ func newController(app foundation.Application) (any, error) {
 		usecases.NewLogout(sessions),
 		usecases.NewCurrentUser(users, sessions),
 		usecases.NewChangePassword(service.(contracts.UserDirectory), hasher, sessions),
-		recovery(users, service.(contracts.UserDirectory), hasher),
+		recovery(users, hasher),
 		devices(),
 		twoFactor(users, hasher),
 	).WithAvatars(usecases.Avatars{Store: repositories.AccountStore{}}), nil
@@ -364,14 +364,6 @@ func twoFactor(users contracts.UserRepository, passwords contracts.PasswordHashe
 // devices builds the own-sessions use case (realm-aware store).
 func devices() *usecases.Devices {
 	return &usecases.Devices{Store: security.Devices(), Current: security.CurrentDevice, Idle: sessionLifetime()}
-}
-
-// recovery builds the account link use case for either realm. The directory
-// is no longer needed: links are redeemed by the token store in one
-// transaction (PERF-F13); the parameter keeps the call sites unchanged.
-func recovery(users contracts.UserRepository, _ contracts.UserDirectory, passwords contracts.PasswordHasher) *usecases.Recovery {
-	return &usecases.Recovery{Users: users, Passwords: passwords, Mail: security.AccountMail{},
-		Tokens: repositories.AccountStore{}, Detach: security.DetachAccountSend}
 }
 
 func (p *AccessProvider) mustInstallPermissions(app foundation.Application) {
