@@ -127,7 +127,7 @@ func (p *AccessProvider) Register(app foundation.Application) {
 	app.Singleton(corecontracts.HelpTenantOwnerStatusBinding, func(foundation.Application) (any, error) { return repositories.HelpOwnerStatus{}, nil })
 	registerAPIRules(r)
 	i18n.Catalogues.Add(r, i18n.Catalogue{Namespace: "access", Files: p.Catalogue})
-	module.SearchProviders("access", usersSearch())
+	registerSearch(app)
 	audit.Types.Add(r, controllers.AuditTypes...)
 	registerNotifications(r)
 	module.Settings("access",
