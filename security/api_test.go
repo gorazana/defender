@@ -3,16 +3,20 @@ package security_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	authcontract "github.com/goravel/framework/contracts/auth"
+	"github.com/goravel/framework/contracts/binding"
 	configcontract "github.com/goravel/framework/contracts/config"
 	foundationcontract "github.com/goravel/framework/contracts/foundation"
 	httpcontract "github.com/goravel/framework/contracts/http"
+	"github.com/goravel/framework/contracts/route"
 	"github.com/goravel/framework/foundation"
 	corecontracts "github.com/gorazana/core/contracts"
 	corehttp "github.com/gorazana/core/http"
 	"github.com/gorazana/core/http/pipeline"
 	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/core/module"
+	"github.com/gorazana/core/module/manifest"
 	"github.com/gorazana/core/testing/fakes"
 	"github.com/gorazana/defender/contracts"
 	"github.com/gorazana/defender/domain"
@@ -42,6 +46,15 @@ func (a apiTestApp) Make(key any) (any, error) {
 }
 func (apiTestApp) MakeConfig() configcontract.Config                    { return apiTestConfig{} }
 func (a apiTestApp) MakeAuth(...httpcontract.Context) authcontract.Auth { return a.auth }
+
+type apiFixtureRoutes struct {
+	route.Route
+	infos []httpcontract.Info
+}
+
+func (r *apiFixtureRoutes) GetRoutes() []httpcontract.Info {
+	return append([]httpcontract.Info(nil), r.infos...)
+}
 
 type apiCookieAuth struct {
 	authcontract.Auth
@@ -105,10 +118,23 @@ func bearerFixture(t *testing.T) (*bearerContext, *apiTestCredentials) {
 	t.Helper()
 	credentials := &apiTestCredentials{actor: corecontracts.APIActor{ID: corecontracts.APIIdentityBase + 1, OwnerID: 7, Name: "Integration", Prefix: "public"}}
 	app := apiTestApp{Application: fakes.App(t), credentials: credentials}
-	registry := module.NewRegistry(module.New([]byte(`{"schema":2,"key":"access","package":"example.test/fixture","version":"0.0.0","core":"^0.8.0","title":"Fixture","summary":"Bearer admission fixture"}`)))
+	core := module.New([]byte(fmt.Sprintf(`{"schema":2,"key":"core","package":%q,"version":%q,"core":%q,"title":"Core","summary":"Bearer admission fixture"}`, manifest.CorePackage, module.CoreVersion, "^"+module.CoreVersion)))
+	owner := module.New([]byte(fmt.Sprintf(`{"schema":2,"key":"access","package":"example.test/fixture","version":"0.0.0","core":%q,"title":"Fixture","summary":"Bearer admission fixture"}`, "^"+module.CoreVersion)))
+	registry := module.NewRegistry(core, owner)
 	module.Bind(app, registry)
+	// Use the real container configuration for provider preparation. The
+	// request-only config adapter below retains its existing cookie behavior.
+	registry.Providers(app.Application.MakeConfig())
+	routes := &apiFixtureRoutes{}
+	app.Instance(binding.Route, routes)
 	pipeline.RouteRules.Add(module.For(app, "access"), pipeline.RouteRule{Method: "GET", Path: "/api/fixture", AnyActor: true})
-	if err := registry.Err(); err != nil {
+	pipeline.Routes.Add(module.For(app, "access"), func(route.Router) {
+		routes.infos = append(routes.infos, httpcontract.Info{Method: "GET", Path: "/api/fixture"})
+	})
+	for _, register := range pipeline.Routes.ByOwner(registry, "access") {
+		register(routes)
+	}
+	if err := registry.Finalize(); err != nil {
 		t.Fatal(err)
 	}
 	old := foundation.App
@@ -120,6 +146,9 @@ func bearerFixture(t *testing.T) (*bearerContext, *apiTestCredentials) {
 	corehttp.BearerCSRF(app, apiTestMiddleware{}, func(method, pattern string) (bool, string, bool, bool, error) {
 		registry, err := module.Of(app)
 		if err != nil {
+			return false, "", false, false, err
+		}
+		if _, err := registry.Observe(); err != nil {
 			return false, "", false, false, err
 		}
 		rule, found := pipeline.RouteRules.Get(registry, method+" "+pattern)

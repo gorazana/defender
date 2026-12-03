@@ -1,6 +1,7 @@
 package documents
 
 import (
+	"fmt"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -13,6 +14,7 @@ import (
 	coresecurity "github.com/gorazana/core/contracts/security"
 	"github.com/gorazana/core/kernel/errs"
 	"github.com/gorazana/core/module"
+	"github.com/gorazana/core/module/manifest"
 	"github.com/gorazana/core/testing/fakes"
 )
 
@@ -68,7 +70,9 @@ func memberPermissionApp(t *testing.T, permissions ...coresecurity.Permission) f
 	cfg := frameworkconfig.NewApplication(filepath.Join(t.TempDir(), "missing.env"))
 	cfg.Add("core.capabilities", map[string]any{})
 	app.Instance(binding.Config, cfg)
-	registry := module.NewRegistry(module.New([]byte(`{"schema":2,"key":"access","package":"example.test/access","version":"1.0.0","core":"^0.8.0","title":"Access","summary":"Permission fixture"}`)))
+	core := module.New([]byte(fmt.Sprintf(`{"schema":2,"key":"core","package":%q,"version":%q,"core":%q,"title":"Core","summary":"Permission fixture"}`, manifest.CorePackage, module.CoreVersion, "^"+module.CoreVersion)))
+	owner := module.New([]byte(fmt.Sprintf(`{"schema":2,"key":"access","package":"example.test/access","version":"1.0.0","core":%q,"title":"Access","summary":"Permission fixture"}`, "^"+module.CoreVersion)))
+	registry := module.NewRegistry(core, owner)
 	module.Bind(app, registry)
 	registry.Providers(cfg)
 	coresecurity.Declarations.Add(module.For(app, "access"), permissions...)

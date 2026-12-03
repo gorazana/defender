@@ -14,6 +14,7 @@ import (
 	coresecurity "github.com/gorazana/core/contracts/security"
 	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/core/module"
+	"github.com/gorazana/core/module/manifest"
 	"github.com/gorazana/core/testing/fakes"
 )
 
@@ -53,12 +54,13 @@ func labelFixture(t *testing.T) {
 	}
 	app := fakes.App(t)
 	app.Instance(corecontracts.TranslatorBinding, translator)
-	var modules []module.Module
-	for _, key := range []string{"core", "tenancy", "backup", "directory"} {
-		modules = append(modules, module.New([]byte(fmt.Sprintf(`{"schema":2,"key":%q,"package":"example.test/fixture","version":"0.0.0","core":"^0.8.0","title":"Fixture","summary":"Permission label fixture"}`, key))))
+	modules := []module.Module{module.New([]byte(fmt.Sprintf(`{"schema":2,"key":"core","package":%q,"version":%q,"core":%q,"title":"Core","summary":"Permission label fixture"}`, manifest.CorePackage, module.CoreVersion, "^"+module.CoreVersion)))}
+	for _, key := range []string{"tenancy", "backup", "directory"} {
+		modules = append(modules, module.New([]byte(fmt.Sprintf(`{"schema":2,"key":%q,"package":"example.test/fixture","version":"0.0.0","core":%q,"title":"Fixture","summary":"Permission label fixture"}`, key, "^"+module.CoreVersion))))
 	}
 	registry := module.NewRegistry(modules...)
 	module.Bind(app, registry)
+	registry.Providers(app.MakeConfig())
 	coresecurity.Declarations.Add(module.For(app, "tenancy"), coresecurity.Permission{Name: "tenancy.tenants.view", Label: "View and manage the tenant directory"})
 	coresecurity.Declarations.Add(module.For(app, "backup"), coresecurity.Permission{Name: "backup.platform_backups.manage", Label: "Manage platform tenant backups"})
 	coresecurity.Declarations.Add(module.For(app, "directory"), coresecurity.Permission{Name: "directory.organisations.manage", Label: "Manage organisations"})

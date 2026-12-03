@@ -115,6 +115,7 @@ func TestAccessIntegrationSelectionPreservesRegistrations(t *testing.T) {
 						provided = append(provided, manifest.Capability{Capability: name, Version: manifest.APIVersion{Major: 1}})
 					}
 					registry := module.NewRegistry(
+						accessIntegrationModule(t, "core", nil, nil),
 						accessIntegrationModule(t, "access", nil, required, tc.provider),
 						accessIntegrationModule(t, "ports", provided, nil, ports),
 					)
@@ -217,7 +218,11 @@ func (*accessIntegrationPorts) Boot(foundation.Application) {}
 
 func accessIntegrationModule(t *testing.T, key string, provided []manifest.Capability, required []manifest.Requirement, providers ...foundation.ServiceProvider) module.Module {
 	t.Helper()
-	data, err := json.Marshal(manifest.Manifest{Schema: 2, Key: key, Package: "example.test/" + key, Version: "1.0.0", Core: "^0.8.0", Title: key, Summary: "Access integration fixture", Provides: provided, Requires: required})
+	packagePath, version := "example.test/"+key, "1.0.0"
+	if key == "core" {
+		packagePath, version = manifest.CorePackage, module.CoreVersion
+	}
+	data, err := json.Marshal(manifest.Manifest{Schema: 2, Key: key, Package: packagePath, Version: version, Core: "^" + module.CoreVersion, Title: key, Summary: "Access integration fixture", Provides: provided, Requires: required})
 	if err != nil {
 		t.Fatal(err)
 	}

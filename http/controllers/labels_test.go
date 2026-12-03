@@ -16,6 +16,7 @@ import (
 	coresecurity "github.com/gorazana/core/contracts/security"
 	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/core/module"
+	"github.com/gorazana/core/module/manifest"
 	"github.com/gorazana/core/testing/fakes"
 	"github.com/gorazana/defender/contracts"
 	"github.com/gorazana/defender/domain"
@@ -61,12 +62,13 @@ func accessLabelFixture(t *testing.T) (contractshttp.Context, domain.Role, domai
 	}
 	app := fakes.App(t)
 	app.Instance(corecontracts.TranslatorBinding, translations)
-	var modules []module.Module
-	for _, key := range []string{"core", "tenancy"} {
-		modules = append(modules, module.New([]byte(fmt.Sprintf(`{"schema":2,"key":%q,"package":"example.test/fixture","version":"0.0.0","core":"^0.8.0","title":"Fixture","summary":"Access label fixture"}`, key))))
+	modules := []module.Module{module.New([]byte(fmt.Sprintf(`{"schema":2,"key":"core","package":%q,"version":%q,"core":%q,"title":"Core","summary":"Access label fixture"}`, manifest.CorePackage, module.CoreVersion, "^"+module.CoreVersion)))}
+	for _, key := range []string{"tenancy"} {
+		modules = append(modules, module.New([]byte(fmt.Sprintf(`{"schema":2,"key":%q,"package":"example.test/fixture","version":"0.0.0","core":%q,"title":"Fixture","summary":"Access label fixture"}`, key, "^"+module.CoreVersion))))
 	}
 	registry := module.NewRegistry(modules...)
 	module.Bind(app, registry)
+	registry.Providers(app.MakeConfig())
 	permission := domain.Permission{Name: "tenancy.profile.view", Module: "tenancy", Description: "View the current tenant's profile"}
 	permission.ID = 17
 	coresecurity.Declarations.Add(module.For(app, "tenancy"), coresecurity.Permission{Name: permission.Name, Label: permission.Description})

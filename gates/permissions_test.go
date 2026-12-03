@@ -3,6 +3,7 @@ package gates_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/goravel/framework/contracts/foundation"
@@ -10,6 +11,7 @@ import (
 	coresecurity "github.com/gorazana/core/contracts/security"
 	"github.com/gorazana/core/kernel/errs"
 	"github.com/gorazana/core/module"
+	"github.com/gorazana/core/module/manifest"
 	"github.com/gorazana/core/testing/fakes"
 	"github.com/gorazana/defender/contracts"
 	"github.com/gorazana/defender/gates"
@@ -206,8 +208,11 @@ func permissionGate(t *testing.T, sessions contracts.Session, checker corecontra
 func permissionApp(t testing.TB) foundation.Application {
 	t.Helper()
 	app := fakes.App(t)
-	registry := module.NewRegistry(module.New([]byte(`{"schema":2,"key":"access","package":"example.test/fixture","version":"0.0.0","core":"^0.8.0","title":"Fixture","summary":"Permission gate fixture"}`)))
+	core := module.New([]byte(fmt.Sprintf(`{"schema":2,"key":"core","package":%q,"version":%q,"core":%q,"title":"Core","summary":"Permission gate fixture"}`, manifest.CorePackage, module.CoreVersion, "^"+module.CoreVersion)))
+	owner := module.New([]byte(fmt.Sprintf(`{"schema":2,"key":"access","package":"example.test/fixture","version":"0.0.0","core":%q,"title":"Fixture","summary":"Permission gate fixture"}`, "^"+module.CoreVersion)))
+	registry := module.NewRegistry(core, owner)
 	module.Bind(app, registry)
+	registry.Providers(app.MakeConfig())
 	if err := registry.Finalize(); err != nil {
 		t.Fatal(err)
 	}

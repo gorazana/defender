@@ -15,6 +15,7 @@ import (
 	corecontracts "github.com/gorazana/core/contracts"
 	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/core/module"
+	"github.com/gorazana/core/module/manifest"
 	"github.com/gorazana/core/testing/fakes"
 	"github.com/gorazana/defender/contracts"
 	"github.com/gorazana/defender/domain"
@@ -53,12 +54,13 @@ func TestAPICatalogueDisplaysRegisteredDefaultsAndPreservesCustomText(t *testing
 	}
 	app := fakes.App(t)
 	app.Instance(corecontracts.TranslatorBinding, translations)
-	var modules []module.Module
-	for _, key := range []string{"core", "api"} {
-		modules = append(modules, module.New([]byte(fmt.Sprintf(`{"schema":2,"key":%q,"package":"example.test/fixture","version":"0.0.0","core":"^0.8.0","title":"Fixture","summary":"API label fixture"}`, key))))
+	modules := []module.Module{module.New([]byte(fmt.Sprintf(`{"schema":2,"key":"core","package":%q,"version":%q,"core":%q,"title":"Core","summary":"API label fixture"}`, manifest.CorePackage, module.CoreVersion, "^"+module.CoreVersion)))}
+	for _, key := range []string{"api"} {
+		modules = append(modules, module.New([]byte(fmt.Sprintf(`{"schema":2,"key":%q,"package":"example.test/fixture","version":"0.0.0","core":%q,"title":"Fixture","summary":"API label fixture"}`, key, "^"+module.CoreVersion))))
 	}
 	registry := module.NewRegistry(modules...)
 	module.Bind(app, registry)
+	registry.Providers(app.MakeConfig())
 	coresecurity.Declarations.Add(module.For(app, "api"),
 		coresecurity.Permission{Name: "api.tokens.manage", Label: "Manage tenant API tokens"},
 		coresecurity.Permission{Name: "api.service_accounts.manage", Label: "Manage tenant service accounts"},
