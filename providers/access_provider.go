@@ -39,9 +39,8 @@ const (
 )
 
 type AccessProvider struct {
-	Permissions         []coresecurity.Permission
-	LandlordPermissions []coresecurity.Permission
-	Routes              []func(route.Router)
+	Permissions []coresecurity.Permission
+	Routes      []func(route.Router)
 	// Catalogue holds resources/lang/<locale>.json, registered as "access".
 	Catalogue fs.FS
 }
@@ -98,6 +97,7 @@ func (*AccessProvider) Configure(cfg config.Config) error {
 // Every operation receives its request context as an argument; no request is retained.
 func (p *AccessProvider) Register(app foundation.Application) {
 	r := module.For(app, "access")
+	tenantPermissions, _ := permissionCatalogues(p.Permissions)
 	ui.RouteKeys.Add(r,
 		ui.RouteKey{Key: "auth.login", Route: "access.login.show"},
 		ui.RouteKey{Key: "auth.logout", Route: "access.logout.store"},
@@ -133,7 +133,7 @@ func (p *AccessProvider) Register(app foundation.Application) {
 		if err != nil {
 			return nil, err
 		}
-		return &security.TenantAccounts{Passwords: passwords, Definitions: p.Permissions}, nil
+		return &security.TenantAccounts{Passwords: passwords, Definitions: tenantPermissions}, nil
 	})
 	app.Singleton(corecontracts.LandlordAccountsBinding, func(app foundation.Application) (any, error) {
 		users, err := resolve[contracts.UserRepository](app, contracts.UserRepositoryBinding)

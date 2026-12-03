@@ -6,8 +6,9 @@ import coresecurity "github.com/gorazana/core/contracts/security"
 func Permissions() []coresecurity.Permission {
 	definitions := []coresecurity.Permission{
 		{
-			Name:  "access.dashboard.view",
-			Label: "Open the backend overview",
+			Name:      "access.dashboard.view",
+			Label:     "Open the backend overview",
+			Available: coresecurity.Everywhere,
 		},
 	}
 	for _, resource := range []string{"users", "roles", "permissions"} {
@@ -15,16 +16,17 @@ func Permissions() []coresecurity.Permission {
 			definitions = append(
 				definitions,
 				coresecurity.Permission{
-					Name:  "access." + resource + "." + action,
-					Label: action + " " + resource,
+					Name:      "access." + resource + "." + action,
+					Label:     action + " " + resource,
+					Available: coresecurity.Everywhere,
 				},
 			)
 		}
 	}
 	// Account security (M-ACCOUNTS).
 	return append(definitions,
-		coresecurity.Permission{Name: "access.users.invite", Label: "Invite people by email"},
-		coresecurity.Permission{Name: "access.users.reset_mfa", Label: "Reset another person's two-step verification"},
-		coresecurity.Permission{Name: "access.security_policy.manage", Label: "Change the sign-in security policy"},
+		coresecurity.Permission{Name: "access.users.invite", Label: "Invite people by email", Available: coresecurity.Everywhere},
+		coresecurity.Permission{Name: "access.users.reset_mfa", Label: "Reset another person's two-step verification", Available: coresecurity.Everywhere},
+		coresecurity.Permission{Name: "access.security_policy.manage", Label: "Change the sign-in security policy", Available: coresecurity.Everywhere},
 	)
 }

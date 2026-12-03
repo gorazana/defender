@@ -908,16 +908,17 @@ receives an email pointing to sign-in and password reset.
 
 ### Check a permission from another module
 
-Other modules never import Access. They declare their own catalogue with
-`core/contracts.PermissionDefinition` and check it through Gate:
+Other modules never import Access. They declare their own catalogue through
+`core/contracts/security.Declarations` and check it through Gate:
 
 ```go
-// modules/<group>/reports/permissions.go
-func Permissions() []corecontracts.PermissionDefinition {
-	return []corecontracts.PermissionDefinition{
-		{Name: "reports.definitions.view", Module: "reports", Description: "View report definitions"},
-	}
-}
+// In the module's provider Register(app foundation.Application).
+security.Declarations.Add(module.For(app, "reports"),
+	security.Permission{
+		Name: "reports.definitions.view", Label: "reports.definitions_view",
+		Available: security.TenantOnly,
+	},
+)
 
 // In a controller.
 if facades.Gate(ctx).Denies("reports.definitions.view", nil) {
@@ -927,16 +928,21 @@ return corehttp.SuccessResponse(ctx, contractshttp.Json{"data": report})
 ```
 
 - Names are `<module>.<resource>.<action>` with the first segment equal to
-  `Module`; `core/authz.ValidPermissionName` rejects any other shape in both
-  the landlord seeder and the tenant installer. Duplicate names and
-  conflicting ownership are rejected. Definitions carry module ownership and a
-  description.
-- The module's `module.go` passes its catalogue to its own provider and
-  seeders. Bootstrap collects providers and seeder registrations, not
-  permission definitions. Module seeders persist with
+  the registrar's owner. `core/authz.ValidPermissionName` checks the shape in
+  both the installation seeder and the tenant installer. Duplicate names and
+  conflicting ownership are rejected. `Label` holds the translation key;
+  ownership comes from `module.For(app, owner)`.
+- Declare each name once. `security.TenantOnly` is the default;
+  `security.InstallationOnly` makes a permission available outside a tenant;
+  `security.Everywhere` includes it in both catalogues.
+- Providers contribute declarations to their application's registry.
+  Installation seeders use declarations whose `Available` is not
+  `security.TenantOnly`; tenant catalogues use those whose `Available` is not
+  `security.InstallationOnly`. Module seeders persist with
   `core/authz.SeedPermissions`.
-- Register the Gate ability and seeding through the module's own lifecycle;
-  install tenant catalogues with `module.TenantPermissions`.
+- Register the Gate ability through the module's own lifecycle. The tenant
+  installer reads `security.Declarations`, so `tenant:permissions` also
+  installs newly declared permissions in existing tenants.
 - Access owns the persistence adapter behind the core permission checker.
 
 ### Responses
