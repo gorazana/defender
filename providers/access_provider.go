@@ -124,9 +124,6 @@ func (p *AccessProvider) Register(app foundation.Application) {
 	audit.Types.Add(r, controllers.AuditTypes...)
 	registerNotifications(r)
 	registerSecuritySettings(r)
-	module.Settings("access",
-		corecontracts.SettingDefinition{Key: security.TwoFactorRolesSetting, Type: corecontracts.SettingString, Default: "", Max: 500,
-			Scopes: []string{corecontracts.SettingPlatform, corecontracts.SettingTenant}, Update: "access.security_policy.manage"})
 	app.Singleton(corecontracts.TenantPermissionsBinding, func(app foundation.Application) (any, error) {
 		return documents.MemberPermissions{App: app}, nil
 	})
