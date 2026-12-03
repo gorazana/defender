@@ -15,7 +15,10 @@ import (
 // Stored custom text, including whitespace and empty text, stays verbatim.
 func PermissionDescription(ctx context.Context, name, owner, stored string) string {
 	registry, err := module.Of(facades.App())
-	if err != nil || registry.Err() != nil || stored == "" {
+	if err != nil || stored == "" {
+		return stored
+	}
+	if _, err := registry.Observe(); err != nil {
 		return stored
 	}
 	for _, contribution := range registry.Contributions(coresecurity.Declarations.Name()) {

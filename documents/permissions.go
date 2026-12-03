@@ -38,7 +38,7 @@ func (p MemberPermissions) registered() ([]coresecurity.Permission, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := registry.Err(); err != nil {
+	if _, err := registry.Observe(); err != nil {
 		return nil, err
 	}
 	var definitions []coresecurity.Permission

@@ -13,8 +13,6 @@ import (
 	corelabels "github.com/gorazana/core/blocks/labels"
 	"github.com/gorazana/core/facades"
 	corehttp "github.com/gorazana/core/http"
-	"github.com/gorazana/core/module"
-	"github.com/gorazana/defender/access"
 	"github.com/gorazana/defender/contracts"
 	"github.com/gorazana/defender/domain"
 	"github.com/gorazana/defender/http/props"
@@ -489,14 +487,7 @@ func (c *AdminController) roleForm(ctx contractshttp.Context, frame *corehttp.Fr
 	// when the current actor may grant every permission it would select.
 	var presetOptions []props.RolePresetView
 	if role == nil {
-		registry, err := module.Of(facades.App())
-		if err != nil {
-			return corehttp.ErrorResponse(ctx, err, corehttp.ResponseOptions{Redirect: view.URL()})
-		}
-		if err := registry.Err(); err != nil {
-			return corehttp.ErrorResponse(ctx, err, corehttp.ResponseOptions{Redirect: view.URL()})
-		}
-		registered, err := access.Presets(registry)
+		registered, err := registeredRolePresets(facades.App())
 		if err != nil {
 			return corehttp.ErrorResponse(ctx, err, corehttp.ResponseOptions{Redirect: view.URL()})
 		}

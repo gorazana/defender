@@ -22,7 +22,7 @@ func registeredTenancyPermissions(app foundation.Application) (map[string]bool, 
 	if err != nil {
 		return nil, err
 	}
-	if err := registry.Err(); err != nil {
+	if _, err := registry.Observe(); err != nil {
 		return nil, err
 	}
 	trusted := make(map[string]bool)
