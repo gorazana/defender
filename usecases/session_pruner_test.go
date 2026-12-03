@@ -219,9 +219,10 @@ func TestSessionPrunerSkipsUnavailableAndContinuesAfterFailure(t *testing.T) {
 func TestSessionPrunerStopsWhenCancelledAndNeedsALifetime(t *testing.T) {
 	store := &memorySessions{realms: map[uint][]contracts.AccountSession{0: sessionSet("p"), 1: sessionSet("a")}}
 	operations := &fakeOperations{ids: []uint{1}, held: map[uint]bool{}}
-	pruner := usecases.SessionPruner{Store: store, Tenants: operations, Idle: time.Hour, Now: func() time.Time { return pruneNow },
-		Cancelled: func(context.Context) bool { return true }}
-	if _, err := pruner.Prune(context.Background()); !errors.Is(err, usecases.ErrSessionPruneCancelled) || len(operations.entered) != 0 {
+	pruner := usecases.SessionPruner{Store: store, Tenants: operations, Idle: time.Hour, Now: func() time.Time { return pruneNow }}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := pruner.Prune(ctx); !errors.Is(err, context.Canceled) || len(operations.entered) != 0 {
 		t.Fatalf("cancelled run = %v, entered %v", err, operations.entered)
 	}
 	if _, err := (usecases.SessionPruner{Store: store}).Prune(context.Background()); err == nil {

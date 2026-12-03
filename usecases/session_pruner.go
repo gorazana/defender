@@ -51,12 +51,7 @@ type SessionPruner struct {
 	Batch      int // defaults to SessionPruneBatch
 	MaxBatches int // defaults to SessionPruneMaxBatches
 	Now        func() time.Time
-	// Cancelled is checked between realms (optional).
-	Cancelled func(ctx context.Context) bool
 }
-
-// ErrSessionPruneCancelled is returned when Cancelled stopped a run.
-var ErrSessionPruneCancelled = errors.New("session pruning was cancelled")
 
 // IdleBefore is the last-seen bound below which an open entry has expired:
 // the lifetime plus the Touch interval, since last_seen_at may lag the
@@ -68,6 +63,9 @@ func IdleBefore(now time.Time, idle time.Duration) time.Time {
 // Prune runs once over the platform and every tenant.
 func (p SessionPruner) Prune(ctx context.Context) (SessionPruneResult, error) {
 	var result SessionPruneResult
+	if err := ctx.Err(); err != nil {
+		return result, err
+	}
 	if p.Idle <= 0 {
 		return result, fmt.Errorf("session pruning needs a positive session lifetime")
 	}
@@ -85,10 +83,13 @@ func (p SessionPruner) Prune(ctx context.Context) (SessionPruneResult, error) {
 	if err != nil {
 		return result, err
 	}
+	if err := ctx.Err(); err != nil {
+		return result, err
+	}
 	var failed []error
 	for _, id := range ids {
-		if p.Cancelled != nil && p.Cancelled(ctx) {
-			return result, ErrSessionPruneCancelled
+		if err := ctx.Err(); err != nil {
+			return result, err
 		}
 		err := p.tenant(ctx, id, now, &result)
 		if errors.Is(err, corecontracts.ErrTenantUnavailable) {
@@ -123,7 +124,7 @@ func (p SessionPruner) realm(ctx context.Context, now time.Time, result *Session
 	if retention <= 0 {
 		retention = SessionRetention
 	}
-	expired, full, err := p.batches(func(limit int) (int, error) {
+	expired, full, err := p.batches(ctx, func(limit int) (int, error) {
 		return p.Store.ExpireIdle(ctx, IdleBefore(now, p.Idle), now, limit)
 	})
 	result.Expired += expired
@@ -131,7 +132,7 @@ func (p SessionPruner) realm(ctx context.Context, now time.Time, result *Session
 	if err != nil {
 		return err
 	}
-	purged, full, err := p.batches(func(limit int) (int, error) {
+	purged, full, err := p.batches(ctx, func(limit int) (int, error) {
 		return p.Store.PurgeEnded(ctx, now.Add(-retention), limit)
 	})
 	result.Purged += purged
@@ -141,7 +142,7 @@ func (p SessionPruner) realm(ctx context.Context, now time.Time, result *Session
 
 // batches repeats step until a batch comes back short or the bound is
 // reached; full reports the bound.
-func (p SessionPruner) batches(step func(limit int) (int, error)) (total int, full bool, err error) {
+func (p SessionPruner) batches(ctx context.Context, step func(limit int) (int, error)) (total int, full bool, err error) {
 	batch, most := p.Batch, p.MaxBatches
 	if batch <= 0 {
 		batch = SessionPruneBatch
@@ -150,8 +151,14 @@ func (p SessionPruner) batches(step func(limit int) (int, error)) (total int, fu
 		most = SessionPruneMaxBatches
 	}
 	for range most {
+		if err := ctx.Err(); err != nil {
+			return total, false, err
+		}
 		n, err := step(batch)
 		total += n
+		if err == nil {
+			err = ctx.Err()
+		}
 		if err != nil || n < batch {
 			return total, false, err
 		}

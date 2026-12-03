@@ -138,6 +138,7 @@ func (p *AccessProvider) Register(app foundation.Application) {
 		return documents.MemberPermissions{App: app}, nil
 	})
 	p.registerLifecycle(r)
+	registerSessionPruning(app)
 	app.Singleton(corecontracts.CurrentIdentityBinding, func(app foundation.Application) (any, error) { return app.Make(contracts.SessionBinding) })
 	app.Singleton(corecontracts.TenantAccountsBinding, func(app foundation.Application) (any, error) {
 		passwords, err := resolve[contracts.PasswordHasher](app, contracts.PasswordHasherBinding)
@@ -365,7 +366,7 @@ func twoFactor(users contracts.UserRepository, passwords contracts.PasswordHashe
 
 // devices builds the own-sessions use case (realm-aware store).
 func devices() *usecases.Devices {
-	return &usecases.Devices{Store: security.Devices(), Current: security.CurrentDevice, Idle: sessionLifetime()}
+	return &usecases.Devices{Store: security.Devices(), Current: security.CurrentDevice, Idle: sessionLifetime(facades.Config())}
 }
 
 func (p *AccessProvider) mustInstallPermissions(app foundation.Application) {

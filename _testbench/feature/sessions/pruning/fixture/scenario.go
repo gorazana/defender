@@ -13,10 +13,12 @@ import (
 	"time"
 
 	accessfixture "app/tests/packages/access/feature/fixture"
+	"github.com/goravel/framework/contracts/foundation"
 	corecontracts "github.com/gorazana/core/contracts"
 	coredatabase "github.com/gorazana/core/database"
 	"github.com/gorazana/core/facades"
 	"github.com/gorazana/core/http/featuretest"
+	"github.com/gorazana/core/jobs"
 	"github.com/gorazana/core/module"
 	"github.com/gorazana/defender/contracts"
 	"github.com/gorazana/defender/database/repositories"
@@ -62,6 +64,7 @@ func Configure(t *testing.T, dsn string) {
 // World is a booted application with the platform and two tenants, each
 // with one account.
 type World struct {
+	App        foundation.Application
 	Browser    *featuretest.Client
 	Operations corecontracts.TenantOperations
 	Platform   uint
@@ -78,7 +81,7 @@ func Boot(t *testing.T) World {
 			t.Fatal(cmd, err)
 		}
 	}
-	w := World{Browser: featuretest.New(t, app.MakeRoute(), "localhost")}
+	w := World{App: app, Browser: featuretest.New(t, app.MakeRoute(), "localhost")}
 	w.Browser.Login("platform@example.test", password)
 	var platform []uint
 	if err := facades.Orm().Query().Table("users").Where("email = ?", "platform@example.test").Pluck("id", &platform); err != nil || len(platform) != 1 {
@@ -170,18 +173,6 @@ func State(t *testing.T, tenant uint) []string {
 	return out
 }
 
-type jobRun struct{ facts map[string]string }
-
-func (*jobRun) ID() string                     { return "test" }
-func (*jobRun) Attempt() int                   { return 1 }
-func (*jobRun) RequestedBy() uint              { return 0 }
-func (*jobRun) Payload(any) error              { return nil }
-func (*jobRun) Cancelled(context.Context) bool { return false }
-func (r *jobRun) Stage(_ context.Context, _ string, facts map[string]string) error {
-	r.facts = facts
-	return nil
-}
-
 // Run is the whole scenario.
 func Run(t *testing.T, dsn string) {
 	Configure(t, dsn)
@@ -259,16 +250,20 @@ func Run(t *testing.T, dsn string) {
 
 	// The job: declared and scheduled on the platform; one run covers the
 	// platform and every tenant, each inside its own scope.
-	tasks, _ := module.Current().ScheduledTaskList()
-	if !slices.ContainsFunc(tasks, func(task corecontracts.ScheduledTask) bool {
-		return task.Key == providers.SessionPruneJob && task.Scope == corecontracts.SchedulePlatform && task.Enabled
+	registry, err := module.Of(w.App)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tasks := jobs.Schedule.All(registry)
+	if !slices.ContainsFunc(tasks, func(task jobs.Task) bool {
+		return task.Name == providers.SessionPruneJob && task.Per == jobs.Installation
 	}) {
 		t.Fatal("access.sessions_prune is not scheduled")
 	}
-	types, _ := module.Current().JobTypeList()
-	index := slices.IndexFunc(types, func(d corecontracts.JobDefinition) bool { return d.Type == providers.SessionPruneJob })
-	if index < 0 || types[index].Tenant {
-		t.Fatal("access.sessions_prune is not a platform job")
+	types := jobs.Jobs.All(registry)
+	index := slices.IndexFunc(types, func(d jobs.Definition) bool { return d.Name == providers.SessionPruneJob })
+	if index < 0 {
+		t.Fatal("access.sessions_prune is not declared")
 	}
 	// The second tenant's "active" entry is idle there only: the same ID
 	// stays open in the first tenant and on the platform.
@@ -280,15 +275,12 @@ func Run(t *testing.T, dsn string) {
 			t.Fatal(err)
 		}
 	})
-	run := &jobRun{}
-	if err := types[index].Handle(t.Context(), run); err != nil {
+	handle, ok := types[index].Handle.(func(context.Context, struct{}) error)
+	if !ok {
+		t.Fatalf("access.sessions_prune has an invalid handler: %T", types[index].Handle)
+	}
+	if err := handle(t.Context(), struct{}{}); err != nil {
 		t.Fatal(err)
-	}
-	if run.facts["expired"] != "2" || run.facts["purged"] != "1" || run.facts["skipped"] != "0" || run.facts["truncated"] != "false" {
-		t.Fatalf("job facts = %v", run.facts)
-	}
-	if tenants := run.facts["tenants"]; tenants == "0" || tenants == "" {
-		t.Fatalf("job tenants = %v", run.facts)
 	}
 	if got := State(t, w.Tenants[1]); !slices.Equal(got, []string{"active:revoked", "ended-recent:signed_out", "idle:expired", "stale:expired"}) {
 		t.Fatalf("second tenant after the job = %v", got)

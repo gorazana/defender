@@ -23,5 +23,4 @@ func (p *AccessProvider) registerLifecycle(r extension.Registrar) {
 		database.Seeder{Seeder: &seeders.DatabaseSeeder{Permissions: p.LandlordPermissions}},
 	)
 	pipeline.Routes.Add(r, p.Routes...)
-	registerSessionPruning()
 }

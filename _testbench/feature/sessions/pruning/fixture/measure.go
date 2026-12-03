@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	corecontracts "github.com/gorazana/core/contracts"
 	"github.com/gorazana/core/facades"
+	"github.com/gorazana/core/jobs"
 	"github.com/gorazana/core/module"
 	"github.com/gorazana/defender/contracts"
 	"github.com/gorazana/defender/database/repositories"
@@ -119,20 +119,24 @@ func Measure(t *testing.T, dsn string, perRealm int) {
 	}
 	t.Logf("sign-in Start now (no delete), 15 runs: %v", starts)
 
-	types, _ := module.Current().JobTypeList()
-	var handle func(context.Context, corecontracts.JobRun) error
-	for _, d := range types {
-		if d.Type == providers.SessionPruneJob {
-			handle = d.Handle
-		}
+	registry, err := module.Of(w.App)
+	if err != nil {
+		t.Fatal(err)
+	}
+	definition, found := jobs.Jobs.Get(registry, providers.SessionPruneJob)
+	if !found {
+		t.Fatal("access.sessions_prune is not declared")
+	}
+	handle, ok := definition.Handle.(func(context.Context, struct{}) error)
+	if !ok {
+		t.Fatalf("access.sessions_prune has an invalid handler: %T", definition.Handle)
 	}
 	for pass := 1; pass <= 3; pass++ {
-		run := &jobRun{}
 		start := time.Now()
-		if err := handle(t.Context(), run); err != nil {
+		if err := handle(t.Context(), struct{}{}); err != nil {
 			t.Fatal(err)
 		}
-		t.Logf("job run %d: %v, %v", pass, time.Since(start), run.facts)
+		t.Logf("job run %d: %v", pass, time.Since(start))
 		if pass == 1 {
 			// Steady state: few rows match, so the index pays.
 			_, _ = facades.Orm().Query().Exec("ANALYZE")
