@@ -11,13 +11,15 @@ import (
 	contractsdatabase "github.com/goravel/framework/contracts/database"
 	contractsorm "github.com/goravel/framework/contracts/database/orm"
 	goravelgorm "github.com/goravel/framework/database/gorm"
+	goravelschema "github.com/goravel/framework/database/schema"
 	"github.com/goravel/framework/foundation"
+	foundationjson "github.com/goravel/framework/foundation/json"
 	"github.com/goravel/sqlite"
 	gormio "gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
 	corecontracts "github.com/gorazana/core/contracts"
-	"github.com/gorazana/defender/database/entities"
+	"github.com/gorazana/defender/database/migrations"
 )
 
 type pruningSuccessORM struct {
@@ -25,6 +27,8 @@ type pruningSuccessORM struct {
 	db  *gormio.DB
 	ctx context.Context
 }
+
+func (pruningSuccessORM) DatabaseName() string { return "main" }
 
 func (o pruningSuccessORM) WithContext(ctx context.Context) contractsorm.Orm {
 	o.ctx = ctx
@@ -39,6 +43,18 @@ func (o pruningSuccessORM) Query() contractsorm.Query {
 	return goravelgorm.NewQuery(o.ctx, nil, o.Config(), o.db, sqlite.NewGrammar(nil, ""), nil, nil, nil, nil)
 }
 
+func (o pruningSuccessORM) Transaction(run func(contractsorm.Query) error) error {
+	tx, err := o.Query().BeginTransaction()
+	if err != nil {
+		return err
+	}
+	if err := run(tx); err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	return tx.Commit()
+}
+
 type pruningNoTenants struct {
 	corecontracts.TenantOperations
 	calls int
@@ -50,7 +66,8 @@ func (p *pruningNoTenants) Tenants(context.Context) ([]uint, error) {
 }
 
 func TestSessionPruneRegisteredHandlerReturnsNilAfterDatabaseSuccess(t *testing.T) {
-	db, err := gormio.Open(sqlite.Open(filepath.Join(t.TempDir(), "pruning.sqlite")), &gormio.Config{Logger: logger.Discard})
+	file := filepath.Join(t.TempDir(), "pruning.sqlite")
+	db, err := gormio.Open(sqlite.Open(file), &gormio.Config{Logger: logger.Discard})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +77,28 @@ func TestSessionPruneRegisteredHandlerReturnsNilAfterDatabaseSuccess(t *testing.
 	}
 	raw.SetMaxOpenConns(1)
 	t.Cleanup(func() { _ = raw.Close() })
-	if err := db.AutoMigrate(&entities.AccountSession{}); err != nil {
+	app, r := pruningApp(t, 120)
+	orm := pruningSuccessORM{db: db, ctx: t.Context()}
+	cfg := app.MakeConfig()
+	cfg.Add("database.connections.pruning", map[string]any{"driver": "sqlite", "database": file})
+	schema, err := goravelschema.NewSchema(cfg, nil, orm, sqlite.NewSqlite(cfg, nil, "pruning"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.Instance(binding.Schema, schema)
+	app.Instance(binding.Orm, orm)
+	app.SetJson(foundationjson.New())
+	previous := foundation.App
+	previousSQLite := sqlite.App
+	foundation.App = app
+	(&sqlite.ServiceProvider{}).Register(app)
+	t.Cleanup(func() {
+		foundation.App = previous
+		sqlite.App = previousSQLite
+	})
+	// The pinned Goravel SQLite dialector does not provide GORM's Migrator.
+	// Build the real session table through the package's Goravel migration.
+	if err := (&migrations.CreateAccountSessions{}).Up(); err != nil {
 		t.Fatal(err)
 	}
 	now := time.Now().UTC()
@@ -78,17 +116,12 @@ func TestSessionPruneRegisteredHandlerReturnsNilAfterDatabaseSuccess(t *testing.
 		if row.ended != 0 {
 			ended, reason = now.Add(-row.ended).UnixMilli(), "signed_out"
 		}
-		if err := db.Exec("INSERT INTO account_sessions(id,user_id,last_seen_at,ended_at,ended_reason) VALUES(?,?,?,?,?)", row.id, 11, now.Add(-row.seen).UnixMilli(), ended, reason).Error; err != nil {
+		if err := db.Exec("INSERT INTO account_sessions(id,user_id,device,address,created_at,last_seen_at,ended_at,ended_reason) VALUES(?,?,?,?,?,?,?,?)", row.id, 11, "", "", now.Add(-row.seen).UnixMilli(), now.Add(-row.seen).UnixMilli(), ended, reason).Error; err != nil {
 			t.Fatal(err)
 		}
 	}
-	app, r := pruningApp(t, 120)
 	operations := &pruningNoTenants{}
 	app.Instance(corecontracts.TenantOperationsBinding, operations)
-	app.Instance(binding.Orm, pruningSuccessORM{db: db})
-	previous := foundation.App
-	foundation.App = app
-	t.Cleanup(func() { foundation.App = previous })
 	handle := pruneHandler(t, r)
 	for range 2 {
 		if err := handle(t.Context(), struct{}{}); err != nil {
