@@ -7,44 +7,45 @@ import (
 	"strings"
 
 	corecontracts "github.com/gorazana/core/contracts"
+	"github.com/gorazana/core/contracts/audit"
 	corehttp "github.com/gorazana/core/http"
 	"github.com/gorazana/defender/domain"
 )
 
 // AuditTypes are the events Access records; the provider declares them.
-var AuditTypes = []corecontracts.AuditEventType{
-	{Type: "access.session.signed_in", Version: 1},
-	{Type: "access.session.sign_in_failed", Version: 1},
-	{Type: "access.session.signed_out", Version: 1},
-	{Type: "access.account.registered", Version: 1},
-	{Type: "access.account.password_changed", Version: 1},
-	{Type: "access.account.avatar_changed", Version: 1},
-	{Type: "access.account.avatar_removed", Version: 1},
-	{Type: "access.account.password_reset_requested", Version: 1},
-	{Type: "access.account.password_reset", Version: 1},
-	{Type: "access.account.email_verified", Version: 1},
-	{Type: "access.user.created", Version: 1},
-	{Type: "access.user.invited", Version: 1},
-	{Type: "access.account.invitation_accepted", Version: 1},
-	{Type: "access.account.session_revoked", Version: 1},
-	{Type: "access.account.two_factor_enabled", Version: 1},
-	{Type: "access.account.two_factor_disabled", Version: 1},
-	{Type: "access.account.recovery_codes_replaced", Version: 1},
-	{Type: "access.user.two_factor_reset", Version: 1},
-	{Type: "access.user.updated", Version: 1},
-	{Type: "access.user.password_replaced", Version: 1},
+var AuditTypes = []audit.Type{
+	{Name: "access.session.signed_in", Version: 1},
+	{Name: "access.session.sign_in_failed", Version: 1},
+	{Name: "access.session.signed_out", Version: 1},
+	{Name: "access.account.registered", Version: 1},
+	{Name: "access.account.password_changed", Version: 1},
+	{Name: "access.account.avatar_changed", Version: 1},
+	{Name: "access.account.avatar_removed", Version: 1},
+	{Name: "access.account.password_reset_requested", Version: 1},
+	{Name: "access.account.password_reset", Version: 1},
+	{Name: "access.account.email_verified", Version: 1},
+	{Name: "access.user.created", Version: 1},
+	{Name: "access.user.invited", Version: 1},
+	{Name: "access.account.invitation_accepted", Version: 1},
+	{Name: "access.account.session_revoked", Version: 1},
+	{Name: "access.account.two_factor_enabled", Version: 1},
+	{Name: "access.account.two_factor_disabled", Version: 1},
+	{Name: "access.account.recovery_codes_replaced", Version: 1},
+	{Name: "access.user.two_factor_reset", Version: 1},
+	{Name: "access.user.updated", Version: 1},
+	{Name: "access.user.password_replaced", Version: 1},
 	// PWD-01: an administrator gave the account a generated temporary password.
-	{Type: "access.user.password_reset", Version: 1},
-	{Type: "access.user.status_changed", Version: 1},
-	{Type: "access.user.deleted", Version: 1},
-	{Type: "access.user.bulk_changed", Version: 1},
+	{Name: "access.user.password_reset", Version: 1},
+	{Name: "access.user.status_changed", Version: 1},
+	{Name: "access.user.deleted", Version: 1},
+	{Name: "access.user.bulk_changed", Version: 1},
 	// The account was linked to a person record (users page).
-	{Type: "access.user.person_linked", Version: 1},
-	{Type: "access.role.created", Version: 1},
-	{Type: "access.role.updated", Version: 1},
-	{Type: "access.role.deleted", Version: 1},
-	{Type: "access.role.bulk_deleted", Version: 1},
-	{Type: "access.request.rate_limited", Version: 1},
+	{Name: "access.user.person_linked", Version: 1},
+	{Name: "access.role.created", Version: 1},
+	{Name: "access.role.updated", Version: 1},
+	{Name: "access.role.deleted", Version: 1},
+	{Name: "access.role.bulk_deleted", Version: 1},
+	{Name: "access.request.rate_limited", Version: 1},
 }
 
 // record writes one Access event; action is "<subject>.<verb>".

@@ -202,7 +202,8 @@ func PolicyApplies(ctx context.Context, userID uint) bool {
 		return true
 	}
 	roles := map[string]bool{}
-	for _, name := range strings.Split(settings.String(ctx, TwoFactorRolesSetting, ""), ",") {
+	storedRoles := strings.TrimSpace(settings.String(ctx, TwoFactorRolesSetting, ""))
+	for _, name := range strings.Split(storedRoles, ",") {
 		if name = strings.ToLower(strings.TrimSpace(name)); name != "" {
 			roles[name] = true
 		}

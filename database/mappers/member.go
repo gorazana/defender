@@ -1,13 +1,12 @@
 package mappers
 
 import (
-	"time"
-
-	corecontracts "github.com/gorazana/core/contracts"
+	coresecurity "github.com/gorazana/core/contracts/security"
 	coredatabase "github.com/gorazana/core/database"
 	coredomain "github.com/gorazana/core/domain"
 	"github.com/gorazana/defender/database/entities"
 	"github.com/gorazana/defender/domain"
+	"time"
 )
 
 // MemberUserToDomain maps a tenant account without its grants.
@@ -53,6 +52,6 @@ func MemberPermissionsToDomain(records []entities.MemberPermission) []domain.Per
 	return out
 }
 
-func MemberPermissionToEntity(tenant, id uint, d corecontracts.PermissionDefinition, at time.Time) entities.MemberPermission {
-	return entities.MemberPermission{TenantColumn: coredatabase.TenantColumn{TenantID: tenant}, ID: id, Name: d.Name, Module: d.Module, Description: d.Description, CreatedAt: at, UpdatedAt: at}
+func MemberPermissionToEntity(tenant, id uint, owner string, d coresecurity.Permission, at time.Time) entities.MemberPermission {
+	return entities.MemberPermission{TenantColumn: coredatabase.TenantColumn{TenantID: tenant}, ID: id, Name: d.Name, Module: owner, Description: d.Label, CreatedAt: at, UpdatedAt: at}
 }

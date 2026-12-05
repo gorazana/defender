@@ -88,7 +88,7 @@ func TestRecoveryAndVerification(t *testing.T) {
 	app := accessfixture.Boot(t)
 	accessfixture.InstallLocalisation(t, app)
 	accessfixture.InstallMail(app)
-	for _, command := range []string{"migrate", "db:seed"} {
+	for _, command := range []string{"migrate", accessfixture.InstallModulesCommand(t, app), "db:seed"} {
 		if err := app.MakeArtisan().Call(command); err != nil {
 			t.Fatal(command, err)
 		}

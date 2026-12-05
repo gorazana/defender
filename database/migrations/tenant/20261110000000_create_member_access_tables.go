@@ -3,20 +3,12 @@ package tenant
 import (
 	"context"
 	"github.com/goravel/framework/contracts/database/schema"
-	corecontracts "github.com/gorazana/core/contracts"
+	coredatabase "github.com/gorazana/core/database"
 )
 
-// CreateMemberAccessTables registers every identity/grant column for tenant transfers.
-func CreateMemberAccessTables() corecontracts.TenantMigration {
-	tables := []corecontracts.TenantTableDefinition{
-		{Name: "member_users", Columns: []string{"tenant_id", "id", "name", "email", "password", "created_at", "created_by", "updated_at", "updated_by", "status", "last_sign_in_at", "email_verified_at", "password_changed_at", "mfa_secret", "mfa_enabled_at", "mfa_last_step", "password_change_required", "avatar_version"}, PrimaryKey: []string{"tenant_id", "id"}},
-		{Name: "member_roles", Columns: []string{"tenant_id", "id", "name", "display_name", "description", "created_at", "updated_at"}, PrimaryKey: []string{"tenant_id", "id"}},
-		{Name: "member_permissions", Columns: []string{"tenant_id", "id", "name", "module", "description", "created_at", "updated_at"}, PrimaryKey: []string{"tenant_id", "id"}},
-		{Name: "member_role_user", Columns: []string{"tenant_id", "role_id", "user_id"}, PrimaryKey: []string{"tenant_id", "role_id", "user_id"}},
-		{Name: "member_permission_role", Columns: []string{"tenant_id", "permission_id", "role_id"}, PrimaryKey: []string{"tenant_id", "permission_id", "role_id"}},
-		{Name: "member_permission_user", Columns: []string{"tenant_id", "permission_id", "user_id"}, PrimaryKey: []string{"tenant_id", "permission_id", "user_id"}},
-	}
-	return corecontracts.TenantMigration{Signature: "20261110000000_create_member_access_tables", Tables: tables, Up: func(_ context.Context, s schema.Schema) error {
+// CreateMemberAccessTables creates the tenant identity and grant tables.
+func CreateMemberAccessTables() coredatabase.ScopedMigration {
+	return coredatabase.ScopedMigration{Signature: "20261110000000_create_member_access_tables", Up: func(_ context.Context, s schema.Schema) error {
 		for _, name := range []string{"member_users", "member_roles", "member_permissions"} {
 			if s.HasTable(name) {
 				continue

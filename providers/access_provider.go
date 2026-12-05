@@ -6,13 +6,21 @@ import (
 	"io/fs"
 
 	corecontracts "github.com/gorazana/core/contracts"
+	"github.com/gorazana/core/contracts/audit"
+	coresecurity "github.com/gorazana/core/contracts/security"
 	"github.com/gorazana/core/facades"
 	corehttp "github.com/gorazana/core/http"
+	"github.com/gorazana/core/http/pipeline"
+	"github.com/gorazana/core/i18n"
 	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/core/module"
+	"github.com/gorazana/core/ui"
+	"github.com/gorazana/defender/access"
+	accessconfig "github.com/gorazana/defender/config"
 	"github.com/gorazana/defender/contracts"
 	"github.com/gorazana/defender/database/repositories"
 	"github.com/gorazana/defender/documents"
+	"github.com/gorazana/defender/domain"
 	"github.com/gorazana/defender/gates"
 	"github.com/gorazana/defender/http/controllers"
 	"github.com/gorazana/defender/http/middleware"
@@ -20,25 +28,27 @@ import (
 	"github.com/gorazana/defender/usecases"
 
 	"github.com/goravel/framework/contracts/binding"
+	"github.com/goravel/framework/contracts/config"
 	"github.com/goravel/framework/contracts/foundation"
+	"github.com/goravel/framework/contracts/route"
 )
 
 const (
 	ControllerBinding      = "access.controller"
 	AdminControllerBinding = "access.admin_controller"
-	// Compatibility aliases for applications upgrading from Defender v0.1.
-	legacyLandlordAccountsBinding  = "access.landlord_accounts"
-	legacyTenantAccountsBinding    = "access.tenant_accounts"
-	legacyTenantPermissionsBinding = "access.member_permissions"
 )
 
 type AccessProvider struct {
-	Permissions         []corecontracts.PermissionDefinition
-	LandlordPermissions []corecontracts.PermissionDefinition
-	Routes              []func()
+	Permissions []coresecurity.Permission
+	Routes      []func(route.Router)
 	// Catalogue holds resources/lang/<locale>.json, registered as "access".
 	Catalogue fs.FS
 }
+
+var _ module.SensitiveContext = (*AccessProvider)(nil)
+
+// SensitiveContextKeys declares private keys before provider logging can begin.
+func (*AccessProvider) SensitiveContextKeys() []any { return security.LogContextKeys() }
 
 func (*AccessProvider) Relationship() binding.Relationship {
 	return binding.Relationship{
@@ -54,15 +64,11 @@ func (*AccessProvider) Relationship() binding.Relationship {
 			corecontracts.CurrentIdentityBinding,
 			corecontracts.TenantAccountsBinding,
 			corecontracts.LandlordAccountsBinding,
-			corecontracts.HelpTenantOwnerStatusBinding,
 			corecontracts.ExternalIdentitiesBinding,
 			corecontracts.TenantPermissionsBinding,
 			corecontracts.PermissionDirectoryBinding,
 			corecontracts.APIPermissionCatalogueBinding,
 			corecontracts.MemberAccountsBinding,
-			legacyLandlordAccountsBinding,
-			legacyTenantAccountsBinding,
-			legacyTenantPermissionsBinding,
 			ControllerBinding,
 			AdminControllerBinding,
 		},
@@ -81,47 +87,53 @@ func (*AccessProvider) Relationship() binding.Relationship {
 	}
 }
 
+// Configure installs Access defaults before provider registration.
+func (*AccessProvider) Configure(cfg config.Config) error {
+	accessconfig.Register(cfg)
+	return nil
+}
+
 // Register shares stateless adapters and the controller's immutable dependency graph.
 // Every operation receives its request context as an argument; no request is retained.
 func (p *AccessProvider) Register(app foundation.Application) {
-	module.UIRoutes("access",
-		module.UIRoute{Key: "auth.login", Name: "access.login.show"},
-		module.UIRoute{Key: "auth.logout", Name: "access.logout.store"},
-		module.UIRoute{Key: "auth.account", Name: "access.account.show"},
-		module.UIRoute{Key: "auth.register", Name: "access.registration.create", Optional: true},
-		module.UIRoute{Key: "auth.password_change", Name: "access.password_change.show"},
-		module.UIRoute{Key: "auth.password_update", Name: "access.account_password.update"},
-		module.UIRoute{Key: "auth.password_recovery", Name: "access.password_recovery.create"},
+	r := module.For(app, "access")
+	tenantPermissions := tenantCatalogue(p.Permissions)
+	ui.RouteKeys.Add(r,
+		ui.RouteKey{Key: "auth.login", Route: "access.login.show"},
+		ui.RouteKey{Key: "auth.logout", Route: "access.logout.store"},
+		ui.RouteKey{Key: "auth.account", Route: "access.account.show"},
+		ui.RouteKey{Key: "auth.register", Route: "access.registration.create"},
+		ui.RouteKey{Key: "auth.password_change", Route: "access.password_change.show"},
+		ui.RouteKey{Key: "auth.password_update", Route: "access.account_password.update"},
+		ui.RouteKey{Key: "auth.password_recovery", Route: "access.password_recovery.create"},
 	)
 
-	registerHelp()
+	// A temporary password chosen by someone else holds its owner on the
+	// change page until they choose their own (PWD-01).
+	pipeline.Middleware.Add(r, pipeline.Stage{When: pipeline.AfterSession, Handler: middleware.RequirePasswordChange(security.PasswordChangeRequired)})
+	pipeline.BodyLimits.Add(r, pipeline.BodyLimit{Route: "POST /account/avatar", Bytes: domain.MaxAvatarBytes + (64 << 10)})
+
+	registerHelp(app)
 	// Sign-in pages show the tenant of a tenant host (AuthLayout).
-	corehttp.ShowHostTenantOn("access/auth/")
-	app.Singleton(corecontracts.HelpTenantOwnerStatusBinding, func(foundation.Application) (any, error) { return repositories.HelpOwnerStatus{}, nil })
-	registerAPIOperations()
-	module.Catalogues("access", "access", p.Catalogue)
-	module.SearchProviders("access", usersSearch())
-	module.AuditTypes("access", controllers.AuditTypes...)
-	module.NotificationTypes("access", corecontracts.NotificationType{Key: "access.password_changed", Category: corecontracts.NoticeSecurity,
-		Channels: []string{corecontracts.ChannelEmail}, Title: "access.notice_password_changed_title", Body: "access.notice_password_changed_body", Link: "/account"},
-		corecontracts.NotificationType{Key: "access.two_factor_changed", Category: corecontracts.NoticeSecurity,
-			Channels: []string{corecontracts.ChannelEmail}, Title: "access.notice_two_factor_changed_title", Body: "access.notice_two_factor_changed_body", Link: "/account/two-factor"})
-	module.Settings("access",
-		corecontracts.SettingDefinition{Key: security.TwoFactorRequiredSetting, Type: corecontracts.SettingBool, Default: "false",
-			Scopes: []string{corecontracts.SettingPlatform, corecontracts.SettingTenant}, Update: "access.security_policy.manage"},
-		corecontracts.SettingDefinition{Key: security.TwoFactorRolesSetting, Type: corecontracts.SettingString, Default: "", Max: 500,
-			Scopes: []string{corecontracts.SettingPlatform, corecontracts.SettingTenant}, Update: "access.security_policy.manage"})
-	app.Singleton(corecontracts.TenantPermissionsBinding, func(foundation.Application) (any, error) {
-		return documents.MemberPermissions{Registered: func() ([]corecontracts.PermissionDefinition, error) { return module.Current().TenantPermissionList() }}, nil
+	mustRegisterHostTenantPages(app)
+	registerAPIRules(r)
+	i18n.Catalogues.Add(r, i18n.Catalogue{Namespace: "access", Files: p.Catalogue})
+	registerSearch(app)
+	audit.Types.Add(r, controllers.AuditTypes...)
+	registerNotifications(r)
+	registerSecuritySettings(r)
+	app.Singleton(corecontracts.TenantPermissionsBinding, func(app foundation.Application) (any, error) {
+		return documents.MemberPermissions{App: app}, nil
 	})
-	p.registerLifecycle()
+	p.registerLifecycle(r)
+	registerSessionPruning(app)
 	app.Singleton(corecontracts.CurrentIdentityBinding, func(app foundation.Application) (any, error) { return app.Make(contracts.SessionBinding) })
 	app.Singleton(corecontracts.TenantAccountsBinding, func(app foundation.Application) (any, error) {
 		passwords, err := resolve[contracts.PasswordHasher](app, contracts.PasswordHasherBinding)
 		if err != nil {
 			return nil, err
 		}
-		return &security.TenantAccounts{Passwords: passwords, Definitions: p.Permissions}, nil
+		return &security.TenantAccounts{Passwords: passwords, Definitions: tenantPermissions}, nil
 	})
 	app.Singleton(corecontracts.LandlordAccountsBinding, func(app foundation.Application) (any, error) {
 		users, err := resolve[contracts.UserRepository](app, contracts.UserRepositoryBinding)
@@ -130,14 +142,6 @@ func (p *AccessProvider) Register(app foundation.Application) {
 		}
 		return security.LandlordAccounts{Users: users}, nil
 	})
-	// Neutral contracts own the instances; aliases never create another provider.
-	for _, alias := range []struct{ legacy, current string }{
-		{legacyLandlordAccountsBinding, corecontracts.LandlordAccountsBinding},
-		{legacyTenantAccountsBinding, corecontracts.TenantAccountsBinding},
-		{legacyTenantPermissionsBinding, corecontracts.TenantPermissionsBinding},
-	} {
-		app.Singleton(alias.legacy, func(app foundation.Application) (any, error) { return app.Make(alias.current) })
-	}
 	app.Singleton(contracts.UserRepositoryBinding, func(foundation.Application) (any, error) {
 		return repositories.NewUsers(), nil
 	})
@@ -180,13 +184,34 @@ func (p *AccessProvider) Register(app foundation.Application) {
 
 // Boot integrates module resources before the application's routes are installed.
 func (p *AccessProvider) Boot(app foundation.Application) {
+	mustValidateRolePresets(app)
 	security.RegisterMemberGuard(app.MakeAuth())
-	if err := p.bootPermissions(app); err != nil {
-		panic(err)
-	}
+	p.mustInstallPermissions(app)
 	middleware.RegisterRateLimiters(app.MakeRateLimiter())
 	security.RequireEnrolment(app.MakeGate())
 	if err := bootWorkspace(app); err != nil {
+		panic(err)
+	}
+}
+
+// mustRegisterHostTenantPages runs only during provider registration.
+func mustRegisterHostTenantPages(app foundation.Application) {
+	if err := corehttp.ShowHostTenantOn(app, "access/auth/"); err != nil {
+		panic(err)
+	}
+}
+
+// mustValidateRolePresets runs only at the provider boot boundary, after all
+// contributors have registered their permissions and presets.
+func mustValidateRolePresets(app foundation.Application) {
+	registry, err := module.Of(app)
+	if err != nil {
+		panic(err)
+	}
+	if err := registry.Err(); err != nil {
+		panic(err)
+	}
+	if _, err := access.Presets(registry); err != nil {
 		panic(err)
 	}
 }
@@ -226,7 +251,7 @@ func newAdminController(app foundation.Application) (any, error) {
 		usecases.NewManageUsers(users, roles, permissions, passwords),
 		usecases.NewManageRoles(users, roles, permissions),
 		usecases.NewPermissionCatalogue(permissions),
-		recovery(users.(contracts.UserRepository), users, passwords),
+		recovery(users.(contracts.UserRepository), passwords),
 		twoFactor(users.(contracts.UserRepository), passwords),
 	), nil
 }
@@ -308,7 +333,7 @@ func newController(app foundation.Application) (any, error) {
 		usecases.NewLogout(sessions),
 		usecases.NewCurrentUser(users, sessions),
 		usecases.NewChangePassword(service.(contracts.UserDirectory), hasher, sessions),
-		recovery(users, service.(contracts.UserDirectory), hasher),
+		recovery(users, hasher),
 		devices(),
 		twoFactor(users, hasher),
 	).WithAvatars(usecases.Avatars{Store: repositories.AccountStore{}}), nil
@@ -321,15 +346,13 @@ func twoFactor(users contracts.UserRepository, passwords contracts.PasswordHashe
 
 // devices builds the own-sessions use case (realm-aware store).
 func devices() *usecases.Devices {
-	return &usecases.Devices{Store: security.Devices(), Current: security.CurrentDevice, Idle: sessionLifetime()}
+	return &usecases.Devices{Store: security.Devices(), Current: security.CurrentDevice, Idle: sessionLifetime(facades.Config())}
 }
 
-// recovery builds the account link use case for either realm. The directory
-// is no longer needed: links are redeemed by the token store in one
-// transaction (PERF-F13); the parameter keeps the call sites unchanged.
-func recovery(users contracts.UserRepository, _ contracts.UserDirectory, passwords contracts.PasswordHasher) *usecases.Recovery {
-	return &usecases.Recovery{Users: users, Passwords: passwords, Mail: security.AccountMail{},
-		Tokens: repositories.AccountStore{}, Detach: security.DetachAccountSend}
+func (p *AccessProvider) mustInstallPermissions(app foundation.Application) {
+	if err := p.bootPermissions(app); err != nil {
+		panic(err)
+	}
 }
 
 func (p *AccessProvider) bootPermissions(app foundation.Application) error {
@@ -341,7 +364,6 @@ func (p *AccessProvider) bootPermissions(app foundation.Application) error {
 	if err != nil {
 		return err
 	}
-	gates.RegisterPermissions(app.MakeGate(), p.Permissions,
+	return gates.RegisterPermissions(app, app.MakeGate(), "access", p.Permissions,
 		session.(contracts.Session), checker.(corecontracts.PermissionChecker), app.MakeLog())
-	return nil
 }

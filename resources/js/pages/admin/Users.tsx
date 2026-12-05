@@ -231,7 +231,6 @@ function UserDirectory({
         actions={
           can.create ? (
             <Button
-              data-ui-guide="access.invite.new"
               label={t('access.new_user')}
               href={createUrl}
               emphasis="solid"

@@ -3,10 +3,9 @@ package repositories
 import (
 	"context"
 	"errors"
-	"strings"
+	coresecurity "github.com/gorazana/core/contracts/security"
 	"time"
 
-	coreauthz "github.com/gorazana/core/authz"
 	corecontracts "github.com/gorazana/core/contracts"
 	coredatabase "github.com/gorazana/core/database"
 	"github.com/gorazana/core/facades"
@@ -125,7 +124,7 @@ func (p *MemberPermissions) List(ctx context.Context) ([]contracts.PermissionSum
 
 // EnsureMemberCatalogue is an explicit provisioning write, never invoked by a
 // read or login. Only auth-owned tenant abilities are accepted.
-func EnsureMemberCatalogue(ctx context.Context, definitions []corecontracts.PermissionDefinition) error {
+func EnsureMemberCatalogue(ctx context.Context, definitions []coresecurity.Permission) error {
 	db, err := facades.TenantDB(ctx)
 	if err != nil {
 		return err
@@ -133,15 +132,7 @@ func EnsureMemberCatalogue(ctx context.Context, definitions []corecontracts.Perm
 	return ensureMemberCatalogue(db, definitions)
 }
 
-// accessTenantPermission reports an Access permission that a tenant store may hold.
-func accessTenantPermission(d corecontracts.PermissionDefinition) bool {
-	_, rest, _ := strings.Cut(d.Name, ".")
-	resource, _, _ := strings.Cut(rest, ".")
-	return d.Module == "access" && coreauthz.ValidPermissionName(d.Name, d.Module) &&
-		(resource == "dashboard" || resource == "users" || resource == "roles" || resource == "permissions" || resource == "security_policy")
-}
-
-func ensureMemberCatalogue(db coredatabase.TenantDB, definitions []corecontracts.PermissionDefinition) error {
+func ensureMemberCatalogue(db coredatabase.TenantDB, definitions []coresecurity.Permission) error {
 	for _, d := range definitions {
 		if !accessTenantPermission(d) {
 			return errors.New("permission is outside tenant catalogue")
@@ -158,7 +149,7 @@ func ensureMemberCatalogue(db coredatabase.TenantDB, definitions []corecontracts
 			// all grants; the builder has no upsert, so this is native SQL
 			// stamped with the tenant in scope.
 			if _, err := tx.Exec("INSERT INTO "+tx.Name("member_permissions")+" (tenant_id,id,name,module,description,created_at,updated_at) VALUES (?,?,?,?,?,?,?) ON CONFLICT (tenant_id,name) DO UPDATE SET module=excluded.module,description=excluded.description,updated_at=excluded.updated_at",
-				tx.TenantID, id, d.Name, d.Module, d.Description, now, now); err != nil {
+				tx.TenantID, id, d.Name, permissionOwner(d.Name), d.Label, now, now); err != nil {
 				return err
 			}
 		}

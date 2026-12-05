@@ -2,16 +2,15 @@ package routes
 
 import (
 	"github.com/goravel/framework/contracts/route"
-	"github.com/gorazana/core/facades"
 	corehttp "github.com/gorazana/core/http"
 	"github.com/gorazana/defender/http/controllers"
 	accessmiddleware "github.com/gorazana/defender/http/middleware"
 )
 
 // Web registers browser pages and native form endpoints.
-func Web() {
+func Web(routes route.Router) {
 
-	facades.Route().Middleware(corehttp.SecurityHeaders()).Group(func(router route.Router) {
+	routes.Middleware(corehttp.SecurityHeaders()).Group(func(router route.Router) {
 		router.Get("/login", accessHandler((*controllers.Controller).LoginPage)).Name("access.login.show")
 		router.Middleware(accessmiddleware.Throttle("access.login")).Post("/login", accessHandler((*controllers.Controller).Login)).Name("access.login.store")
 		router.Get("/register", accessHandler((*controllers.Controller).RegisterPage)).Name("access.registration.create")
@@ -45,7 +44,7 @@ func Web() {
 	})
 
 	// User administration. Every handler checks its own Gate ability.
-	facades.Route().Prefix("/admin").Middleware(corehttp.SecurityHeaders()).Group(func(router route.Router) {
+	routes.Prefix("/admin").Middleware(corehttp.SecurityHeaders()).Group(func(router route.Router) {
 		router.Get("/users", adminHandler((*controllers.AdminController).Users)).Name("access.users.index")
 		router.Get("/users/create", adminHandler((*controllers.AdminController).CreateUser)).Name("access.users.create")
 		router.Get("/users/export", adminHandler((*controllers.AdminController).ExportUsers)).Name("access.users.export")

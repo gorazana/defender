@@ -30,7 +30,7 @@ func ControllerFor(ctx contractshttp.Context) (*controllers.Controller, error) {
 	register.Policy = repositories.ExternalIdentities{}
 	login := usecases.NewLogin(users, passwords, sessions)
 	login.Policy = repositories.ExternalIdentities{}
-	return controllers.NewController(register, login, usecases.NewLogout(sessions), usecases.NewCurrentUser(users, sessions), usecases.NewChangePassword(users, passwords, sessions), recovery(users, users, passwords), devices(), twoFactor(users, passwords)).WithAvatars(usecases.Avatars{Store: repositories.AccountStore{}}), nil
+	return controllers.NewController(register, login, usecases.NewLogout(sessions), usecases.NewCurrentUser(users, sessions), usecases.NewChangePassword(users, passwords, sessions), recovery(users, passwords), devices(), twoFactor(users, passwords)).WithAvatars(usecases.Avatars{Store: repositories.AccountStore{}}), nil
 }
 func AdminControllerFor(ctx contractshttp.Context) (*controllers.AdminController, error) {
 	if scope.From(ctx).Tenant == 0 {
@@ -44,5 +44,5 @@ func AdminControllerFor(ctx contractshttp.Context) (*controllers.AdminController
 	if err != nil {
 		return nil, err
 	}
-	return controllers.NewAdminController(usecases.NewManageUsers(users, roles, permissions, passwords), usecases.NewManageRoles(users, roles, permissions), usecases.NewPermissionCatalogue(permissions), recovery(users, users, passwords), twoFactor(users, passwords)), nil
+	return controllers.NewAdminController(usecases.NewManageUsers(users, roles, permissions, passwords), usecases.NewManageRoles(users, roles, permissions), usecases.NewPermissionCatalogue(permissions), recovery(users, passwords), twoFactor(users, passwords)), nil
 }

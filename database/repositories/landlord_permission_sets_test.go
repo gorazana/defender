@@ -87,7 +87,7 @@ func landlordTestDB(t *testing.T) (memberTestProvider, context.Context, context.
 		p.exec(t, q)
 	}
 	for _, definition := range permissionSetCatalogue {
-		p.exec(t, `INSERT INTO permissions(name,module,description)VALUES(?,?,?)`, definition.Name, definition.Module, definition.Description)
+		p.exec(t, `INSERT INTO permissions(name,module,description)VALUES(?,?,?)`, definition.Name, permissionOwner(definition.Name), definition.Label)
 	}
 	app := foundationmock.NewApplication(t)
 	app.EXPECT().MakeOrm().Return(testOrm{db: p.orm}).Maybe()

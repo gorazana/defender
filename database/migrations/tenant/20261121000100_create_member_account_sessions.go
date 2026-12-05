@@ -5,15 +5,12 @@ import (
 
 	"github.com/goravel/framework/contracts/database/schema"
 
-	corecontracts "github.com/gorazana/core/contracts"
+	coredatabase "github.com/gorazana/core/database"
 )
 
 // CreateMemberAccountSessions adds the tenant's per-person session index.
-func CreateMemberAccountSessions() corecontracts.TenantMigration {
-	tables := []corecontracts.TenantTableDefinition{
-		{Name: "member_account_sessions", Columns: []string{"tenant_id", "id", "user_id", "device", "address", "created_at", "last_seen_at", "ended_at", "ended_reason"}, PrimaryKey: []string{"tenant_id", "id"}},
-	}
-	return corecontracts.TenantMigration{Signature: "20261121000100_create_member_account_sessions", Tables: tables, Up: func(_ context.Context, s schema.Schema) error {
+func CreateMemberAccountSessions() coredatabase.ScopedMigration {
+	return coredatabase.ScopedMigration{Signature: "20261121000100_create_member_account_sessions", Up: func(_ context.Context, s schema.Schema) error {
 		if s.HasTable("member_account_sessions") {
 			return nil
 		}

@@ -296,7 +296,6 @@ export function UserDrawer({ drawer, closeUrl }: UserDrawerProps) {
       {!isView && formProps && (
         <>
           <form
-            data-ui-guide="access.invite.save"
             className="ui-form"
             id="user-form"
             method="post"

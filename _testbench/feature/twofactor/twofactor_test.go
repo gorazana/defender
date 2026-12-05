@@ -2,6 +2,7 @@ package twofactor_test
 
 import (
 	"fmt"
+	coresecurity "github.com/gorazana/core/contracts/security"
 	"net/url"
 	"path/filepath"
 	"strings"
@@ -129,7 +130,7 @@ func TestTwoFactor(t *testing.T) {
 		}
 		return ctx.Response().Json(200, http.Json{"pending": false})
 	})
-	for _, command := range []string{"migrate", "db:seed"} {
+	for _, command := range []string{"migrate", accessfixture.InstallModulesCommand(t, app), "db:seed"} {
 		if err := app.MakeArtisan().Call(command); err != nil {
 			t.Fatal(command, err)
 		}
@@ -297,7 +298,7 @@ func TestTwoFactor(t *testing.T) {
 		t.Fatal(e)
 	}
 	installer, _ := facades.Resolve[corecontracts.TenantPermissionInstaller](corecontracts.TenantPermissionsBinding)
-	if _, e = installer.Install(requiredScope, []corecontracts.PermissionDefinition{{Name: "sso.providers.manage", Module: "sso"}}, true); e != nil {
+	if _, e = installer.Install(requiredScope, []coresecurity.Permission{{Name: "sso.providers.manage"}}, true); e != nil {
 		t.Fatal(e)
 	}
 	var recoveryID uint
@@ -389,6 +390,16 @@ func TestTwoFactor(t *testing.T) {
 	if page := owner.Page("/account/two-factor").Props; page["required"] != true {
 		t.Fatal("the role policy does not apply to its holder")
 	}
+	// Stored surrounding whitespace keeps the same role policy. Empty comma
+	// fields are ignored, and role matching retains its case-insensitive form.
+	setPolicy("access.security.mfa_roles", "\u2003 \t"+strings.ToUpper(ownerRole)+" \t, , unknown\r\n ")
+	if security := member.Page("/account").Props["security"].(map[string]any); security["two_factor_required"] != false {
+		t.Fatalf("stored role whitespace required MFA from a non-holder: %v", security)
+	}
+	if page := owner.Page("/account/two-factor").Props; page["required"] != true {
+		t.Fatal("stored role whitespace stopped the policy applying to its holder")
+	}
+	setPolicy("access.security.mfa_roles", strings.ToUpper(ownerRole)+", unknown")
 	// The owner cannot reset their own.
 	var ownerID uint64
 	_ = pool.QueryRow("SELECT id FROM member_users WHERE tenant_id = ? AND email = ?", tenant, "owner@example.test").Scan(&ownerID)

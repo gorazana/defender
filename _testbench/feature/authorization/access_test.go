@@ -3,7 +3,10 @@ package authorization_test
 import (
 	"encoding/json"
 	contractshttp "github.com/goravel/framework/contracts/http"
+	"github.com/gorazana/core/authz"
 	corecontracts "github.com/gorazana/core/contracts"
+	coresecurity "github.com/gorazana/core/contracts/security"
+	coredatabase "github.com/gorazana/core/database"
 	"github.com/gorazana/core/http/inertiatest"
 	"github.com/gorazana/core/module"
 	"github.com/gorazana/core/workspace"
@@ -22,7 +25,6 @@ import (
 	"fmt"
 	"github.com/gorazana/core/facades"
 	corehttp "github.com/gorazana/core/http"
-	accessmodule "github.com/gorazana/defender"
 	accesscontracts "github.com/gorazana/defender/contracts"
 	"github.com/gorazana/defender/database/entities"
 	"github.com/gorazana/defender/database/repositories"
@@ -42,17 +44,12 @@ func TestAuthorizationSeedingRelationsAndBackendLogin(t *testing.T) {
 	app := accessfixture.Boot(t)
 	accessfixture.InstallLocalisation(t, app)
 	// These capabilities must resolve with Defender as the only feature module.
-	// Legacy names retain compatibility while the neutral security keys own
-	// the provider instances and are the contracts used by new consumers.
 	for key, accepts := range map[string]func(any) bool{
 		corecontracts.CurrentIdentityBinding:   func(value any) bool { _, ok := value.(corecontracts.CurrentIdentity); return ok },
 		corecontracts.PermissionCheckerBinding: func(value any) bool { _, ok := value.(corecontracts.PermissionChecker); return ok },
 		corecontracts.LandlordAccountsBinding:  landlordAccountPorts,
-		"access.landlord_accounts":             landlordAccountPorts,
 		corecontracts.TenantAccountsBinding:    func(value any) bool { _, ok := value.(corecontracts.TenantAccounts); return ok },
-		"access.tenant_accounts":               func(value any) bool { _, ok := value.(corecontracts.TenantAccounts); return ok },
 		corecontracts.TenantPermissionsBinding: func(value any) bool { _, ok := value.(corecontracts.TenantPermissionInstaller); return ok },
-		"access.member_permissions":            func(value any) bool { _, ok := value.(corecontracts.TenantPermissionInstaller); return ok },
 	} {
 		value, err := app.Make(key)
 		if err != nil || !accepts(value) {
@@ -75,7 +72,10 @@ func TestAuthorizationSeedingRelationsAndBackendLogin(t *testing.T) {
 	if err := app.MakeArtisan().Call("migrate"); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"AccessPermissionSeeder", "AccessRoleSeeder", "AccessUserSeeder", "AccessDatabaseSeeder"} {
+	if err := app.MakeArtisan().Call(accessfixture.InstallModulesCommand(t, app)); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"AccessRoleSeeder", "AccessUserSeeder", "AccessDatabaseSeeder"} {
 		if app.MakeSeeder().GetSeeder(name) == nil {
 			t.Fatalf("native seeder %s is not registered", name)
 		}
@@ -151,11 +151,28 @@ func TestAuthorizationSeedingRelationsAndBackendLogin(t *testing.T) {
 	if len(beforeRelations) != 1 || len(beforeRelations[0].Roles) != 1 || beforeRelations[0].Roles[0].Name != "administrator" || beforeRelations[0].Roles[0].ID == 0 || len(beforeRelations[0].Permissions) != 0 {
 		t.Fatal("user seeder did not attach the persisted administrator role")
 	}
-	// Role seeding repairs a partially populated permission catalogue as well as an empty one.
+	// Role seeding grants only persisted rows. It must not repair the catalogue.
 	if _, err := app.MakeOrm().Query().Where("name = ?", "access.users.create").Delete(&entities.Permission{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := (&seeders.RoleSeeder{}).Run(); err != nil {
+		t.Fatal(err)
+	}
+	if exists, err := app.MakeOrm().Query().Model(&entities.Permission{}).Where("name = ?", "access.users.create").Exists(); err != nil || exists {
+		t.Fatalf("role seeder materialized a missing permission: %v, %v", exists, err)
+	}
+	// Catalogue repair belongs to modules:apply, which does not grant it.
+	if err := app.MakeArtisan().Call("modules:apply"); err != nil {
+		t.Fatal(err)
+	}
+	if allowed(t, repositories.NewAuthorization(), beforeRelations[0].ID, "access.users.create") {
+		t.Fatal("catalogue application granted the restored permission")
+	}
+	if err := (&seeders.RoleSeeder{}).Run(); err != nil {
+		t.Fatal(err)
+	}
+	total, err := app.MakeOrm().Query().Model(&entities.Permission{}).Count()
+	if err != nil {
 		t.Fatal(err)
 	}
 	var seededRoles []entities.Role
@@ -170,8 +187,8 @@ func TestAuthorizationSeedingRelationsAndBackendLogin(t *testing.T) {
 			t.Fatalf("missing display name for %s", role.Name)
 		}
 		if role.Name == "administrator" {
-			if len(role.Permissions) != len(accessmodule.Permissions()) {
-				t.Fatal("role seeder did not restore missing permissions and grants")
+			if int64(len(role.Permissions)) != total {
+				t.Fatal("role seeder did not grant every persisted permission")
 			}
 		} else if len(role.Permissions) != 0 {
 			t.Fatalf("tenant role %s received implicit grants", role.Name)
@@ -237,42 +254,38 @@ func TestAuthorizationSeedingRelationsAndBackendLogin(t *testing.T) {
 		}
 	}
 	access := repositories.NewAuthorization()
-	definitions := append(accessmodule.Permissions(), corecontracts.PermissionDefinition{
-		Name: "reports.definitions.view", Module: "reports", Description: "View module reports",
-	})
-	// Run the installed native permission seeders independently of db:seed,
-	// then use the persisted catalogue to verify the composed administrator.
-	installed, err := module.Current().Snapshot()
+	// Run the registered production seeders independently of db:seed, then
+	// use the persisted catalogue to verify the composed administrator.
+	registry, err := module.Of(app)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, owner := range installed {
-		for _, seeder := range owner.Seeders {
-			if seeder.Phase == module.CatalogueSeeds {
-				native := app.MakeSeeder().GetSeeder(seeder.Signature)
-				if native == nil {
-					t.Fatalf("%s catalogue seeder %s is missing", owner.Key, seeder.Signature)
-				}
-				if err := native.Run(); err != nil {
-					t.Fatalf("seed %s: %v", owner.Key, err)
-				}
-			}
+	for _, declaration := range coredatabase.Seeders.All(registry) {
+		signature := declaration.Signature()
+		native := app.MakeSeeder().GetSeeder(signature)
+		if native == nil {
+			t.Fatalf("registered production seeder %s is missing", signature)
+		}
+		if err := native.Run(); err != nil {
+			t.Fatalf("seed %s: %v", signature, err)
 		}
 	}
-	permissionSeeder := &seeders.PermissionSeeder{Definitions: definitions}
+	// Reports is an independent test catalogue, not an installed module in
+	// this fixture. Use Core's actual owner-checked persistence boundary.
 	for i := 0; i < 2; i++ {
-		if err := permissionSeeder.Run(); err != nil {
+		if err := authz.SeedPermissions("reports", []coresecurity.Permission{
+			{Name: "reports.definitions.view", Label: "View module reports"},
+		}); err != nil {
 			t.Fatal(err)
 		}
 		if err := (&seeders.RoleSeeder{}).Run(); err != nil {
 			t.Fatal(err)
 		}
 	}
-
-	if err := (&seeders.PermissionSeeder{Definitions: []corecontracts.PermissionDefinition{
-		{Name: "reports.definitions.export", Module: "reports", Description: "Export reports"},
-		{Name: "access.users.view", Module: "another_module", Description: "Conflicting owner"},
-	}}).Run(); err == nil {
+	if err := authz.SeedPermissions("reports", []coresecurity.Permission{
+		{Name: "reports.definitions.export", Label: "Export reports"},
+		{Name: "access.users.view", Label: "Conflicting owner"},
+	}); err == nil {
 		t.Fatal("permission ownership was silently reassigned")
 	}
 	exists, err := app.MakeOrm().Query().Model(&entities.Permission{}).Where("name = ?", "reports.definitions.export").Exists()
