@@ -16,13 +16,17 @@ var lang embed.FS
 //go:embed module.json
 var packageManifest []byte
 
+type packageDescriptor struct{ module.Module }
+
+var _ module.Upgrader = packageDescriptor{}
+
 func Module() module.Module {
 	// The constant subdirectory is embedded above and is a valid fs path.
 	catalogue, _ := fs.Sub(lang, "resources/lang")
-	return module.New(packageManifest,
+	return packageDescriptor{module.New(packageManifest,
 		&providers.AccessProvider{Catalogue: catalogue, Permissions: Permissions(), Routes: []func(route.Router){routes.Web, routes.Api}},
 		&providers.AccessReadSourcesProvider{},
 		&providers.AccessDataProvider{},
 		&providers.AccessPrivacyProvider{},
-	)
+	)}
 }
