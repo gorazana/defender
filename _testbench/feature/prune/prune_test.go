@@ -150,7 +150,7 @@ func TestPrunePermissionsRemovesOneModuleOnly(t *testing.T) {
 	}
 
 	t.Run("counting changes nothing", func(t *testing.T) {
-		got, err := coreauthz.PrunablePermissions(ctx, "ledger")
+		got, err := coreauthz.PrunablePermissions(ctx, app, "ledger")
 		if err != nil || got != (core.PermissionPrune{Permissions: 2, RoleGrants: 2, UserGrants: 2}) {
 			t.Fatalf("landlord prunable = %+v, %v", got, err)
 		}
@@ -169,7 +169,7 @@ func TestPrunePermissionsRemovesOneModuleOnly(t *testing.T) {
 	})
 
 	t.Run("landlord", func(t *testing.T) {
-		got, err := coreauthz.PrunePermissions(ctx, "ledger")
+		got, err := coreauthz.PrunePermissions(ctx, app, "ledger")
 		if err != nil || got != (core.PermissionPrune{Permissions: 2, RoleGrants: 2, UserGrants: 2}) {
 			t.Fatalf("landlord prune = %+v, %v", got, err)
 		}
@@ -187,14 +187,14 @@ func TestPrunePermissionsRemovesOneModuleOnly(t *testing.T) {
 			t.Fatalf("landlord prune changed an organisation: %v", now)
 		}
 		// It is idempotent, which lets an interrupted purge resume.
-		if again, err := coreauthz.PrunePermissions(ctx, "ledger"); err != nil || again != (core.PermissionPrune{}) {
+		if again, err := coreauthz.PrunePermissions(ctx, app, "ledger"); err != nil || again != (core.PermissionPrune{}) {
 			t.Fatalf("second landlord prune = %+v, %v", again, err)
 		}
 		for _, invalid := range []string{"", "Ledger", "ledger.entries", "ledger%"} {
-			if _, err := coreauthz.PrunePermissions(ctx, invalid); err == nil {
+			if _, err := coreauthz.PrunePermissions(ctx, app, invalid); err == nil {
 				t.Errorf("landlord prune accepted owner %q", invalid)
 			}
-			if _, err := coreauthz.PrunablePermissions(ctx, invalid); err == nil {
+			if _, err := coreauthz.PrunablePermissions(ctx, app, invalid); err == nil {
 				t.Errorf("landlord count accepted owner %q", invalid)
 			}
 		}
