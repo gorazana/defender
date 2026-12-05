@@ -182,6 +182,39 @@ func TestUpgradeCarriesHomeGrantsWithoutCreatingRights(t *testing.T) {
 	}
 }
 
+// R34.2: an existing installation without an applied module version is
+// upgraded from 0.0.0, not from an inferred source or Core version. A retry
+// before the runner records the target must also be harmless.
+func TestUpgradeFromUnknownVersionCopiesHomeGrantsOnce(t *testing.T) {
+	db, upgrader := homeUpgradeStore(t, "", "core")
+	from, to := module.Version{}, module.Version{Minor: 5}
+	before := homeSnapshot(t, db, "")
+	expected := homeSnapshotCopy(before)
+	expected["permission_role"] = [][]string{{"10", "1"}, {"10", "2"}, {"20", "1"}, {"20", "2"}, {"30", "3"}}
+	expected["permission_user"] = [][]string{{"10", "2"}, {"10", "4"}, {"20", "2"}, {"20", "4"}, {"20", "5"}, {"30", "3"}}
+	if err := upgrader.Upgrade(t.Context(), from, to); err != nil {
+		t.Fatalf("upgrade from 0.0.0: %v", err)
+	}
+	if got := homeSnapshot(t, db, ""); !reflect.DeepEqual(got, expected) {
+		t.Fatalf("unknown version grant copy changed unexpected rows: got %v, want %v", got, expected)
+	}
+	// A successful retry must not even attempt a grant write. A snapshot
+	// alone would not detect duplicate INSERT attempts hidden by ON CONFLICT.
+	for _, table := range []string{"permission_role", "permission_user"} {
+		for _, operation := range []string{"INSERT", "UPDATE", "DELETE"} {
+			homeExec(t, db, "CREATE TRIGGER "+table+"_zero_retry_"+operation+
+				" BEFORE "+operation+" ON "+table+
+				" BEGIN SELECT RAISE(ABORT,'unexpected zero-version retry grant write'); END")
+		}
+	}
+	if err := upgrader.Upgrade(t.Context(), from, to); err != nil {
+		t.Fatalf("retry from 0.0.0: %v", err)
+	}
+	if got := homeSnapshot(t, db, ""); !reflect.DeepEqual(got, expected) {
+		t.Fatalf("zero-version retry changed state: %v", got)
+	}
+}
+
 func homeSnapshotCopy(source map[string][][]string) map[string][][]string {
 	result := make(map[string][][]string, len(source))
 	for key, value := range source {
