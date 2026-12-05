@@ -1,8 +1,6 @@
 package seeders
 
 import (
-	"errors"
-
 	"github.com/goravel/framework/contracts/database/orm"
 	"github.com/gorazana/core/facades"
 	"github.com/gorazana/defender/database/entities"
@@ -14,28 +12,7 @@ func (*RoleSeeder) Signature() string { return "AccessRoleSeeder" }
 
 // Run executes the seeder logic.
 func (*RoleSeeder) Run() error {
-	// Resolve the module-registered catalogue rather than duplicating permission definitions.
-	permissionSeeder, ok := facades.Seeder().GetSeeder("AccessPermissionSeeder").(*PermissionSeeder)
-	if !ok {
-		return errors.New("AccessPermissionSeeder must be registered before role seeding")
-	}
-	var permissions []entities.Permission
-	if err := facades.Orm().Query().Get(&permissions); err != nil {
-		return err
-	}
-	stored := make(map[string]string, len(permissions))
-	for _, permission := range permissions {
-		stored[permission.Name] = permission.Module
-	}
-	for _, definition := range permissionSeeder.Definitions {
-		if stored[definition.Name] != permissionSeeder.Owner {
-			// Direct Run leaves the module's later CallOnce dependency ordering intact.
-			if err := permissionSeeder.Run(); err != nil {
-				return err
-			}
-			break
-		}
-	}
+	// modules:apply has materialized the installation catalogues. Grant only rows present.
 	// Only generic roles. Products seed their own.
 	roles := []entities.Role{
 		{Name: "administrator", DisplayName: "Administrator", Description: "Application administrator with explicit registered grants"},

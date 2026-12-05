@@ -76,7 +76,7 @@ type World struct {
 func Boot(t *testing.T) World {
 	t.Helper()
 	app := accessfixture.Boot(t)
-	for _, cmd := range []string{"migrate", "db:seed"} {
+	for _, cmd := range []string{"migrate", accessfixture.InstallModulesCommand(t, app), "db:seed"} {
 		if err := app.MakeArtisan().Call(cmd); err != nil {
 			t.Fatal(cmd, err)
 		}

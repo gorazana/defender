@@ -67,7 +67,7 @@ func Run(t *testing.T, dsn string) {
 		}
 	}
 	app := accessfixture.Boot(t)
-	for _, cmd := range []string{"migrate", "migrate", "db:seed"} {
+	for _, cmd := range []string{"migrate", "migrate", accessfixture.InstallModulesCommand(t, app), "db:seed"} {
 		if e := app.MakeArtisan().Call(cmd); e != nil {
 			t.Fatal(e)
 		}

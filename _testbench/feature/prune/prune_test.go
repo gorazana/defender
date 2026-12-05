@@ -43,7 +43,7 @@ func TestPrunePermissionsRemovesOneModuleOnly(t *testing.T) {
 		t.Cleanup(func() { cfg.Add(k, old) })
 	}
 	app := accessfixture.Boot(t)
-	for _, command := range []string{"migrate", "db:seed"} {
+	for _, command := range []string{"migrate", accessfixture.InstallModulesCommand(t, app), "db:seed"} {
 		if err := app.MakeArtisan().Call(command); err != nil {
 			t.Fatal(command, err)
 		}

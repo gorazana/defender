@@ -83,7 +83,8 @@ Set the initial administrator in `.env`, then migrate and seed:
 # AUTH_SEED_NAME=Administrator          # optional, this is the default
 
 go run . artisan migrate                # users, roles, permissions, pivots, sessions, tokens
-go run . artisan db:seed                # catalogue, roles, then the seed account
+go run . artisan modules:apply          # owner-checked installation catalogues and module hooks
+go run . artisan db:seed                # roles, then the seed account
 npm run dev
 ```
 
@@ -816,8 +817,8 @@ curl -s -b reset.txt -c reset.txt -H "X-CSRF-TOKEN: $TOKEN" \
 | `access.permissions.create`, `.update`, `.delete` | Reserved for future catalogue tooling; grant nothing today |
 | `access.security_policy.manage` | Change the two-step verification policy settings |
 
-The same catalogue is installed for the landlord (by `AccessPermissionSeeder`)
-and for each tenant (by `tenant:permissions`).
+Core materializes installation declarations through `modules:apply`. Tenant
+catalogues are installed by `tenant:permissions`, using the tenant availability filter.
 
 ## Commands
 
@@ -829,42 +830,33 @@ uses these shared commands:
 | `migrate` | Runs the landlord migrations |
 | `tenant:migrate` | Runs the `member_*` tenant migrations |
 | `db:seed` | Runs every registered seeder, Access included |
-| `db:seed --seeder=AccessDatabaseSeeder` | Permissions → roles → seed account, in order |
-| `db:seed --seeder=AccessPermissionSeeder` | Validates and upserts the catalogue |
+| `modules:apply` | Materializes each owner’s installation catalogue and runs module lifecycle hooks; grants nothing except explicit upgrade migrations |
+| `db:seed --seeder=AccessDatabaseSeeder` | Roles → seed account, in order |
 | `db:seed --seeder=AccessRoleSeeder` | Creates `administrator` and `member` and grants permissions |
 | `db:seed --seeder=AccessUserSeeder` | Creates the `AUTH_SEED_*` account if missing and gives it `administrator`; never changes an existing name or password |
 | `tenant:permissions` | Installs every registered tenant catalogue, Access's included |
 
 ```bash
+go run . artisan modules:apply
 go run . artisan db:seed --seeder=AccessDatabaseSeeder
 go run . artisan tenant:permissions --tenant 1 --grant-owner   # one tenant, also grant its owner role
 ```
 
 How the seeders work:
 
-- All seed logic is in `database/seeders`. `PermissionSeeder.Run` validates and
-  upserts the catalogue, `RoleSeeder.Run` creates roles and grants
-  permissions, and `UserSeeder.Run` creates the seed user, making sure the
-  `administrator` and `member` roles exist first. An empty permission list is
-  not associated.
-- `RoleSeeder` loads the stored permissions, compares them with the registered
-  catalogue and runs `PermissionSeeder` if any is missing, then loads them
-  again. Role seeding therefore works on an empty or partly seeded database.
-  When either role is missing, `UserSeeder` runs `RoleSeeder` directly; the
-  later module `CallOnce` still applies grants after permission seeding.
-- `DatabaseSeeder` (`database/seeders/database_seeder.go`) is the entry point.
-  Its `Run` calls permissions → roles → user with
-  `facades.Seeder().CallOnce`.
-- `providers/lifecycle.go` registers the children first and
-  `AccessDatabaseSeeder` last. Goravel v1.18 runs every registered seeder when
-  none is selected, so `CallOnce` does not repeat the children in that run.
-  Selecting `AccessDatabaseSeeder` alone runs the whole ordered pipeline.
-  On an empty database, run individual signatures in dependency order.
-- Native seeders use Goravel ORM and Hash directly in their own `Run`
-  methods. `RoleSeeder` reads `PermissionSeeder.Definitions`, so seeders
-  persist the module's catalogue rather than maintaining a second list.
-- There are no seed use cases, seed repository ports, seed-only SQL in runtime
-  repositories or custom runners.
+- Core's `modules:apply` validates and persists all installed modules' own
+  installation declarations after migrations and before role/account seeding.
+  Ordinary package upgrades materialize new rows without granting them.
+- `RoleSeeder.Run` creates the generic administrator and member roles and
+  grants the administrator every persisted permission. It never creates
+  permission definitions. `UserSeeder.Run` creates the configured account;
+  if either role is missing it runs the role prerequisite directly.
+- `DatabaseSeeder.Run` calls roles → user with `facades.Seeder().CallOnce`.
+  The provider registers those children first and the entry seeder last.
+  Goravel's native runner handles both the full seed and targeted seeders.
+- After an upgrade, grant new permissions explicitly through role management
+  or the administrator role seeder. Catalogue application alone does not
+  broaden existing grants.
 
 ## Configuration
 

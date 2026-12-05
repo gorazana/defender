@@ -97,7 +97,7 @@ func (*AccessProvider) Configure(cfg config.Config) error {
 // Every operation receives its request context as an argument; no request is retained.
 func (p *AccessProvider) Register(app foundation.Application) {
 	r := module.For(app, "access")
-	tenantPermissions, _ := permissionCatalogues(p.Permissions)
+	tenantPermissions := tenantCatalogue(p.Permissions)
 	ui.RouteKeys.Add(r,
 		ui.RouteKey{Key: "auth.login", Route: "access.login.show"},
 		ui.RouteKey{Key: "auth.logout", Route: "access.logout.store"},

@@ -242,6 +242,9 @@ func TestWorkspaceAndUserAdministration(t *testing.T) {
 	if err := app.MakeArtisan().Call("migrate"); err != nil {
 		t.Fatal(err)
 	}
+	if err := app.MakeArtisan().Call(accessfixture.InstallModulesCommand(t, app)); err != nil {
+		t.Fatal(err)
+	}
 	if err := app.MakeArtisan().Call("db:seed"); err != nil {
 		t.Fatal(err)
 	}

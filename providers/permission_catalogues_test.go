@@ -24,7 +24,7 @@ import (
 	"github.com/gorazana/defender/security"
 )
 
-func TestAccessProviderKeepsDeclaredAndSeededRealmCatalogues(t *testing.T) {
+func TestAccessProviderKeepsDeclarationsAndTenantCatalogue(t *testing.T) {
 	first := []coresecurity.Permission{
 		{Name: "access.users.view", Label: "Tenant users", Available: coresecurity.TenantOnly},
 		{Name: "access.users.create", Label: "Platform users", Available: coresecurity.InstallationOnly},
@@ -49,32 +49,26 @@ func TestAccessProviderKeepsDeclaredAndSeededRealmCatalogues(t *testing.T) {
 		passwords    *permissionPasswords
 		declarations []coresecurity.Permission
 		tenant       []coresecurity.Permission
-		installation []coresecurity.Permission
 	}{
-		{"first", firstApp, firstRegistry, firstPasswords, wantFirst, []coresecurity.Permission{wantFirst[0], wantFirst[2]}, []coresecurity.Permission{wantFirst[1], wantFirst[2]}},
-		{"second", secondApp, secondRegistry, secondPasswords, wantSecond, []coresecurity.Permission{wantSecond[1], wantSecond[2]}, []coresecurity.Permission{wantSecond[0], wantSecond[2]}},
+		{"first", firstApp, firstRegistry, firstPasswords, wantFirst, []coresecurity.Permission{wantFirst[0], wantFirst[2]}},
+		{"second", secondApp, secondRegistry, secondPasswords, wantSecond, []coresecurity.Permission{wantSecond[1], wantSecond[2]}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := coresecurity.Declarations.ByOwner(tc.registry, "access"); !reflect.DeepEqual(got, tc.declarations) {
 				t.Fatalf("declared permissions = %#v; want %#v", got, tc.declarations)
 			}
 			registered := database.Seeders.ByOwner(tc.registry, "access")
-			if len(registered) != 4 {
-				t.Fatalf("seeder count = %d; want the existing four", len(registered))
+			if len(registered) != 3 {
+				t.Fatalf("seeder count = %d; want roles, users and entry seeder only", len(registered))
 			}
-			permissions, ok := registered[0].(*seeders.PermissionSeeder)
-			if !ok || permissions.Owner != "access" || !reflect.DeepEqual(permissions.Definitions, tc.installation) {
-				t.Fatalf("installation seeder = %#v; want %#v", registered[0], tc.installation)
+			if _, ok := registered[0].(*seeders.RoleSeeder); !ok {
+				t.Fatalf("role seeder order changed: %T", registered[0])
 			}
-			if _, ok := registered[1].(*seeders.RoleSeeder); !ok {
-				t.Fatalf("role seeder order changed: %T", registered[1])
+			if _, ok := registered[1].(*seeders.UserSeeder); !ok {
+				t.Fatalf("user seeder order changed: %T", registered[1])
 			}
-			if _, ok := registered[2].(*seeders.UserSeeder); !ok {
-				t.Fatalf("user seeder order changed: %T", registered[2])
-			}
-			all, ok := registered[3].(*seeders.DatabaseSeeder)
-			if !ok || !reflect.DeepEqual(all.Permissions, tc.installation) {
-				t.Fatalf("database seeder catalogue = %#v; want %#v", registered[3], tc.installation)
+			if _, ok := registered[2].(*seeders.DatabaseSeeder); !ok {
+				t.Fatalf("database seeder order changed: %T", registered[2])
 			}
 			value, err := tc.app.Make(corecontracts.TenantAccountsBinding)
 			if err != nil {

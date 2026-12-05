@@ -3,6 +3,7 @@ package authorization_test
 import (
 	"encoding/json"
 	contractshttp "github.com/goravel/framework/contracts/http"
+	"github.com/gorazana/core/authz"
 	corecontracts "github.com/gorazana/core/contracts"
 	coresecurity "github.com/gorazana/core/contracts/security"
 	coredatabase "github.com/gorazana/core/database"
@@ -24,7 +25,6 @@ import (
 	"fmt"
 	"github.com/gorazana/core/facades"
 	corehttp "github.com/gorazana/core/http"
-	accessmodule "github.com/gorazana/defender"
 	accesscontracts "github.com/gorazana/defender/contracts"
 	"github.com/gorazana/defender/database/entities"
 	"github.com/gorazana/defender/database/repositories"
@@ -72,7 +72,10 @@ func TestAuthorizationSeedingRelationsAndBackendLogin(t *testing.T) {
 	if err := app.MakeArtisan().Call("migrate"); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"AccessPermissionSeeder", "AccessRoleSeeder", "AccessUserSeeder", "AccessDatabaseSeeder"} {
+	if err := app.MakeArtisan().Call(accessfixture.InstallModulesCommand(t, app)); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"AccessRoleSeeder", "AccessUserSeeder", "AccessDatabaseSeeder"} {
 		if app.MakeSeeder().GetSeeder(name) == nil {
 			t.Fatalf("native seeder %s is not registered", name)
 		}
@@ -148,11 +151,28 @@ func TestAuthorizationSeedingRelationsAndBackendLogin(t *testing.T) {
 	if len(beforeRelations) != 1 || len(beforeRelations[0].Roles) != 1 || beforeRelations[0].Roles[0].Name != "administrator" || beforeRelations[0].Roles[0].ID == 0 || len(beforeRelations[0].Permissions) != 0 {
 		t.Fatal("user seeder did not attach the persisted administrator role")
 	}
-	// Role seeding repairs a partially populated permission catalogue as well as an empty one.
+	// Role seeding grants only persisted rows. It must not repair the catalogue.
 	if _, err := app.MakeOrm().Query().Where("name = ?", "access.users.create").Delete(&entities.Permission{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := (&seeders.RoleSeeder{}).Run(); err != nil {
+		t.Fatal(err)
+	}
+	if exists, err := app.MakeOrm().Query().Model(&entities.Permission{}).Where("name = ?", "access.users.create").Exists(); err != nil || exists {
+		t.Fatalf("role seeder materialized a missing permission: %v, %v", exists, err)
+	}
+	// Catalogue repair belongs to modules:apply, which does not grant it.
+	if err := app.MakeArtisan().Call("modules:apply"); err != nil {
+		t.Fatal(err)
+	}
+	if allowed(t, repositories.NewAuthorization(), beforeRelations[0].ID, "access.users.create") {
+		t.Fatal("catalogue application granted the restored permission")
+	}
+	if err := (&seeders.RoleSeeder{}).Run(); err != nil {
+		t.Fatal(err)
+	}
+	total, err := app.MakeOrm().Query().Model(&entities.Permission{}).Count()
+	if err != nil {
 		t.Fatal(err)
 	}
 	var seededRoles []entities.Role
@@ -167,8 +187,8 @@ func TestAuthorizationSeedingRelationsAndBackendLogin(t *testing.T) {
 			t.Fatalf("missing display name for %s", role.Name)
 		}
 		if role.Name == "administrator" {
-			if len(role.Permissions) != len(accessmodule.Permissions()) {
-				t.Fatal("role seeder did not restore missing permissions and grants")
+			if int64(len(role.Permissions)) != total {
+				t.Fatal("role seeder did not grant every persisted permission")
 			}
 		} else if len(role.Permissions) != 0 {
 			t.Fatalf("tenant role %s received implicit grants", role.Name)
@@ -250,25 +270,22 @@ func TestAuthorizationSeedingRelationsAndBackendLogin(t *testing.T) {
 			t.Fatalf("seed %s: %v", signature, err)
 		}
 	}
-	permissionSeeders := []*seeders.PermissionSeeder{
-		{Owner: "access", Definitions: accessmodule.Permissions()},
-		{Owner: "reports", Definitions: []coresecurity.Permission{{Name: "reports.definitions.view", Label: "View module reports"}}},
-	}
+	// Reports is an independent test catalogue, not an installed module in
+	// this fixture. Use Core's actual owner-checked persistence boundary.
 	for i := 0; i < 2; i++ {
-		for _, permissionSeeder := range permissionSeeders {
-			if err := permissionSeeder.Run(); err != nil {
-				t.Fatal(err)
-			}
+		if err := authz.SeedPermissions("reports", []coresecurity.Permission{
+			{Name: "reports.definitions.view", Label: "View module reports"},
+		}); err != nil {
+			t.Fatal(err)
 		}
 		if err := (&seeders.RoleSeeder{}).Run(); err != nil {
 			t.Fatal(err)
 		}
 	}
-
-	if err := (&seeders.PermissionSeeder{Owner: "reports", Definitions: []coresecurity.Permission{
+	if err := authz.SeedPermissions("reports", []coresecurity.Permission{
 		{Name: "reports.definitions.export", Label: "Export reports"},
 		{Name: "access.users.view", Label: "Conflicting owner"},
-	}}).Run(); err == nil {
+	}); err == nil {
 		t.Fatal("permission ownership was silently reassigned")
 	}
 	exists, err := app.MakeOrm().Query().Model(&entities.Permission{}).Where("name = ?", "reports.definitions.export").Exists()
