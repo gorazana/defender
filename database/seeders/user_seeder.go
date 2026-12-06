@@ -39,8 +39,8 @@ func (*UserSeeder) Run() error {
 		return err
 	}
 	if len(roles) < 2 {
-		// Run the prerequisite without marking it as called: the module's later
-		// CallOnce must still apply grants after its permission seeder runs.
+		// Run the role prerequisite without marking it as called. The module's
+		// later CallOnce may still run the explicitly requested role seeder.
 		if err := (&RoleSeeder{}).Run(); err != nil {
 			return err
 		}

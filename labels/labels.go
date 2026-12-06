@@ -4,6 +4,8 @@ package labels
 import (
 	"context"
 
+	coresecurity "github.com/gorazana/core/contracts/security"
+	"github.com/gorazana/core/facades"
 	corehttp "github.com/gorazana/core/http"
 	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/core/module"
@@ -12,14 +14,24 @@ import (
 // PermissionDescription translates an unchanged code-defined description.
 // Stored custom text, including whitespace and empty text, stays verbatim.
 func PermissionDescription(ctx context.Context, name, owner, stored string) string {
-	registered, ok := module.Current().RegisteredPermission(name)
-	if !ok || stored == "" || registered.Module != owner || registered.Description != stored {
+	registry, err := module.Of(facades.App())
+	if err != nil || stored == "" {
 		return stored
 	}
-	if translated, ok := corehttp.Lookup(ctx, "access.permission."+name, nil); ok {
-		return translated
+	if _, err := registry.Observe(); err != nil {
+		return stored
 	}
-	return corehttp.Sentence(stored)
+	for _, contribution := range registry.Contributions(coresecurity.Declarations.Name()) {
+		registered, ok := contribution.Item.(coresecurity.Permission)
+		if !ok || contribution.Owner != owner || registered.Name != name || registered.Label != stored {
+			continue
+		}
+		if translated, ok := corehttp.Lookup(ctx, "access.permission."+name, nil); ok {
+			return translated
+		}
+		return corehttp.Sentence(stored)
+	}
+	return stored
 }
 
 // RoleName translates only the known built-in owner title in a tenant scope.

@@ -5,14 +5,12 @@ import (
 
 	"github.com/goravel/framework/contracts/database/schema"
 
-	corecontracts "github.com/gorazana/core/contracts"
 	coredatabase "github.com/gorazana/core/database"
 )
 
-// AddMemberTwoFactor adds two-step verification to tenant accounts (listed
-// in the member_users manifest).
-func AddMemberTwoFactor() corecontracts.TenantMigration {
-	return corecontracts.TenantMigration{Signature: "20261121000200_add_member_two_factor", Up: func(_ context.Context, s schema.Schema) error {
+// AddMemberTwoFactor adds two-step verification to tenant accounts.
+func AddMemberTwoFactor() coredatabase.ScopedMigration {
+	return coredatabase.ScopedMigration{Signature: "20261121000200_add_member_two_factor", Up: func(_ context.Context, s schema.Schema) error {
 		missing := map[string]bool{}
 		for _, column := range []string{"mfa_secret", "mfa_enabled_at", "mfa_last_step"} {
 			has, err := coredatabase.ColumnExists(s, "member_users", column)

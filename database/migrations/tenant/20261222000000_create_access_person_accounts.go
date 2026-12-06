@@ -5,17 +5,14 @@ import (
 
 	"github.com/goravel/framework/contracts/database/schema"
 
-	corecontracts "github.com/gorazana/core/contracts"
+	coredatabase "github.com/gorazana/core/database"
 )
 
 // CreateAccessPersonAccounts records the accounts created for people
 // (MemberAccounts.InviteMember): the request each was created with, so a
 // repeat is recognised as the same request.
-func CreateAccessPersonAccounts() corecontracts.TenantMigration {
-	return corecontracts.TenantMigration{Signature: "20261222000000_create_access_person_accounts",
-		Tables: []corecontracts.TenantTableDefinition{{Name: "access_person_accounts",
-			Columns:    []string{"tenant_id", "person_id", "user_id", "email", "name", "locale", "role_keys", "created_by", "created_at"},
-			PrimaryKey: []string{"tenant_id", "person_id"}}},
+func CreateAccessPersonAccounts() coredatabase.ScopedMigration {
+	return coredatabase.ScopedMigration{Signature: "20261222000000_create_access_person_accounts",
 		Up: func(_ context.Context, s schema.Schema) error {
 			if s.HasTable("access_person_accounts") {
 				return nil

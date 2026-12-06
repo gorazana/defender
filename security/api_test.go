@@ -3,15 +3,21 @@ package security_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	authcontract "github.com/goravel/framework/contracts/auth"
+	"github.com/goravel/framework/contracts/binding"
 	configcontract "github.com/goravel/framework/contracts/config"
 	foundationcontract "github.com/goravel/framework/contracts/foundation"
 	httpcontract "github.com/goravel/framework/contracts/http"
+	"github.com/goravel/framework/contracts/route"
 	"github.com/goravel/framework/foundation"
 	corecontracts "github.com/gorazana/core/contracts"
 	corehttp "github.com/gorazana/core/http"
+	"github.com/gorazana/core/http/pipeline"
 	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/core/module"
+	"github.com/gorazana/core/module/manifest"
+	"github.com/gorazana/core/testing/fakes"
 	"github.com/gorazana/defender/contracts"
 	"github.com/gorazana/defender/domain"
 	"github.com/gorazana/defender/security"
@@ -24,6 +30,7 @@ import (
 type apiTestConfig struct{ configcontract.Config }
 
 func (apiTestConfig) GetString(string, ...string) string { return "test_session" }
+func (apiTestConfig) UnmarshalKey(string, any) error     { return nil }
 
 type apiTestApp struct {
 	foundationcontract.Application
@@ -31,9 +38,23 @@ type apiTestApp struct {
 	auth        authcontract.Auth
 }
 
-func (a apiTestApp) Make(any) (any, error)                              { return a.credentials, nil }
+func (a apiTestApp) Make(key any) (any, error) {
+	if key == corecontracts.APICredentialsBinding {
+		return a.credentials, nil
+	}
+	return a.Application.Make(key)
+}
 func (apiTestApp) MakeConfig() configcontract.Config                    { return apiTestConfig{} }
 func (a apiTestApp) MakeAuth(...httpcontract.Context) authcontract.Auth { return a.auth }
+
+type apiFixtureRoutes struct {
+	route.Route
+	infos []httpcontract.Info
+}
+
+func (r *apiFixtureRoutes) GetRoutes() []httpcontract.Info {
+	return append([]httpcontract.Info(nil), r.infos...)
+}
 
 type apiCookieAuth struct {
 	authcontract.Auth
@@ -96,17 +117,43 @@ func (c *apiTestCredentials) Allows(ctx context.Context, _ string, id uint, _ st
 func bearerFixture(t *testing.T) (*bearerContext, *apiTestCredentials) {
 	t.Helper()
 	credentials := &apiTestCredentials{actor: corecontracts.APIActor{ID: corecontracts.APIIdentityBase + 1, OwnerID: 7, Name: "Integration", Prefix: "public"}}
+	app := apiTestApp{Application: fakes.App(t), credentials: credentials}
+	core := module.New([]byte(fmt.Sprintf(`{"schema":2,"key":"core","package":%q,"version":%q,"core":%q,"title":"Core","summary":"Bearer admission fixture"}`, manifest.CorePackage, module.CoreVersion, "^"+module.CoreVersion)))
+	owner := module.New([]byte(fmt.Sprintf(`{"schema":2,"key":"access","package":"example.test/fixture","version":"0.0.0","core":%q,"title":"Fixture","summary":"Bearer admission fixture"}`, "^"+module.CoreVersion)))
+	registry := module.NewRegistry(core, owner)
+	module.Bind(app, registry)
+	// Use the real container configuration for provider preparation. The
+	// request-only config adapter below retains its existing cookie behavior.
+	registry.Providers(app.Application.MakeConfig())
+	routes := &apiFixtureRoutes{}
+	app.Instance(binding.Route, routes)
+	pipeline.RouteRules.Add(module.For(app, "access"), pipeline.RouteRule{Method: "GET", Path: "/api/fixture", AnyActor: true})
+	pipeline.Routes.Add(module.For(app, "access"), func(route.Router) {
+		routes.infos = append(routes.infos, httpcontract.Info{Method: "GET", Path: "/api/fixture"})
+	})
+	for _, register := range pipeline.Routes.ByOwner(registry, "access") {
+		register(routes)
+	}
+	if err := registry.Finalize(); err != nil {
+		t.Fatal(err)
+	}
 	old := foundation.App
-	foundation.App = apiTestApp{credentials: credentials}
+	foundation.App = app
 	t.Cleanup(func() { foundation.App = old })
-	// Bearer admission requires a declared operation (core/http BearerCSRF).
-	module.Reset("access")
-	module.APIOperations("access", module.APIOperation{Method: "GET", Path: "/api/fixture", OperationID: "access.fixture", Summary: "Fixture", Response: struct{}{}, AnyPrincipal: true})
-	t.Cleanup(func() { module.Reset("core") })
 	request := httptest.NewRequest("GET", "http://example.test/api/fixture", nil)
 	request.Header.Set("Authorization", "Bearer public_secret")
 	ctx := &bearerContext{base: context.Background(), request: &apiTestRequest{origin: request}}
-	corehttp.BearerCSRF(apiTestMiddleware{}).Handle(ctx)
+	corehttp.BearerCSRF(app, apiTestMiddleware{}, func(method, pattern string) (bool, string, bool, bool, error) {
+		registry, err := module.Of(app)
+		if err != nil {
+			return false, "", false, false, err
+		}
+		if _, err := registry.Observe(); err != nil {
+			return false, "", false, false, err
+		}
+		rule, found := pipeline.RouteRules.Get(registry, method+" "+pattern)
+		return rule.Public, rule.Permission, rule.AnyActor, found, nil
+	}).Handle(ctx)
 	if !ctx.request.next || ctx.request.status != 0 {
 		t.Fatal("bearer fixture not authenticated")
 	}
@@ -174,7 +221,7 @@ func TestCookieWithLegacySupportIdentityCannotAuthenticateAsService(t *testing.T
 	old := foundation.App
 	t.Cleanup(func() { foundation.App = old })
 	raw := strconv.FormatUint(uint64(corecontracts.ServiceIdentityBase), 10)
-	foundation.App = apiTestApp{auth: apiCookieAuth{raw: raw}}
+	foundation.App = apiTestApp{Application: fakes.App(t), auth: apiCookieAuth{raw: raw}}
 	for _, tenant := range []bool{false, true} {
 		base := context.Background()
 		if tenant {

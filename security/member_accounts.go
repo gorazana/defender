@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	corecontracts "github.com/gorazana/core/contracts"
+	coresecurity "github.com/gorazana/core/contracts/security"
 	coredomain "github.com/gorazana/core/domain"
 	"github.com/gorazana/defender/contracts"
 	"github.com/gorazana/defender/database/repositories"
@@ -18,7 +19,7 @@ import (
 // under the tenant's operation lock with the tenant's scope.Scope.
 type TenantAccounts struct {
 	Passwords   contracts.PasswordHasher
-	Definitions []corecontracts.PermissionDefinition
+	Definitions []coresecurity.Permission
 	// Random is the source of temporary passwords; nil uses crypto/rand.
 	Random io.Reader
 }

@@ -13,8 +13,8 @@ import (
 // its Up only asks the driver (the mock fails the test on any Sql call).
 func TestAddMemberSearchIndexesIsANoOpOnSQLite(t *testing.T) {
 	migration := AddMemberSearchIndexes()
-	if migration.Signature == "" || len(migration.Tables) != 0 {
-		t.Fatalf("migration %+v must be index-only", migration)
+	if migration.Signature != "20261220000400_add_member_search_indexes" {
+		t.Fatalf("search index migration signature changed: %q", migration.Signature)
 	}
 	for round := 0; round < 2; round++ {
 		orm := mocksorm.NewOrm(t)

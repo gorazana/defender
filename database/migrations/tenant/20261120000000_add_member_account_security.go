@@ -5,18 +5,14 @@ import (
 
 	"github.com/goravel/framework/contracts/database/schema"
 
-	corecontracts "github.com/gorazana/core/contracts"
 	coredatabase "github.com/gorazana/core/database"
 )
 
 // AddMemberAccountSecurity adds email verification and password change times
-// to tenant accounts (listed in the member_users manifest) and the tenant's
+// to tenant accounts and the tenant's
 // single-use account tokens.
-func AddMemberAccountSecurity() corecontracts.TenantMigration {
-	tables := []corecontracts.TenantTableDefinition{
-		{Name: "member_account_tokens", Columns: []string{"tenant_id", "id", "user_id", "purpose", "email", "token_hash", "expires_at", "used_at", "created_at"}, PrimaryKey: []string{"tenant_id", "id"}},
-	}
-	return corecontracts.TenantMigration{Signature: "20261120000000_add_member_account_security", Tables: tables, Up: func(_ context.Context, s schema.Schema) error {
+func AddMemberAccountSecurity() coredatabase.ScopedMigration {
+	return coredatabase.ScopedMigration{Signature: "20261120000000_add_member_account_security", Up: func(_ context.Context, s schema.Schema) error {
 		hasVerified, err := coredatabase.ColumnExists(s, "member_users", "email_verified_at")
 		if err != nil {
 			return err

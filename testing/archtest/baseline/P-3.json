@@ -1,0 +1,122 @@
+[
+  {
+    "rule": "P-3",
+    "path": "module.json",
+    "symbol": "storage.installation",
+    "detail": "registered name must start with access_: account_avatars"
+  },
+  {
+    "rule": "P-3",
+    "path": "module.json",
+    "symbol": "storage.installation",
+    "detail": "registered name must start with access_: account_sessions"
+  },
+  {
+    "rule": "P-3",
+    "path": "module.json",
+    "symbol": "storage.installation",
+    "detail": "registered name must start with access_: account_tokens"
+  },
+  {
+    "rule": "P-3",
+    "path": "module.json",
+    "symbol": "storage.installation",
+    "detail": "registered name must start with access_: permission_role"
+  },
+  {
+    "rule": "P-3",
+    "path": "module.json",
+    "symbol": "storage.installation",
+    "detail": "registered name must start with access_: permission_user"
+  },
+  {
+    "rule": "P-3",
+    "path": "module.json",
+    "symbol": "storage.installation",
+    "detail": "registered name must start with access_: permissions"
+  },
+  {
+    "rule": "P-3",
+    "path": "module.json",
+    "symbol": "storage.installation",
+    "detail": "registered name must start with access_: role_user"
+  },
+  {
+    "rule": "P-3",
+    "path": "module.json",
+    "symbol": "storage.installation",
+    "detail": "registered name must start with access_: roles"
+  },
+  {
+    "rule": "P-3",
+    "path": "module.json",
+    "symbol": "storage.installation",
+    "detail": "registered name must start with access_: users"
+  },
+  {
+    "rule": "P-3",
+    "path": "module.json",
+    "symbol": "storage.scoped",
+    "detail": "registered name must start with access_: member_account_avatars"
+  },
+  {
+    "rule": "P-3",
+    "path": "module.json",
+    "symbol": "storage.scoped",
+    "detail": "registered name must start with access_: member_account_sessions"
+  },
+  {
+    "rule": "P-3",
+    "path": "module.json",
+    "symbol": "storage.scoped",
+    "detail": "registered name must start with access_: member_account_tokens"
+  },
+  {
+    "rule": "P-3",
+    "path": "module.json",
+    "symbol": "storage.scoped",
+    "detail": "registered name must start with access_: member_external_identities"
+  },
+  {
+    "rule": "P-3",
+    "path": "module.json",
+    "symbol": "storage.scoped",
+    "detail": "registered name must start with access_: member_permission_role"
+  },
+  {
+    "rule": "P-3",
+    "path": "module.json",
+    "symbol": "storage.scoped",
+    "detail": "registered name must start with access_: member_permission_user"
+  },
+  {
+    "rule": "P-3",
+    "path": "module.json",
+    "symbol": "storage.scoped",
+    "detail": "registered name must start with access_: member_permissions"
+  },
+  {
+    "rule": "P-3",
+    "path": "module.json",
+    "symbol": "storage.scoped",
+    "detail": "registered name must start with access_: member_role_user"
+  },
+  {
+    "rule": "P-3",
+    "path": "module.json",
+    "symbol": "storage.scoped",
+    "detail": "registered name must start with access_: member_roles"
+  },
+  {
+    "rule": "P-3",
+    "path": "module.json",
+    "symbol": "storage.scoped",
+    "detail": "registered name must start with access_: member_sso_policy"
+  },
+  {
+    "rule": "P-3",
+    "path": "module.json",
+    "symbol": "storage.scoped",
+    "detail": "registered name must start with access_: member_users"
+  }
+]

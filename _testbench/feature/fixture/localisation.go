@@ -15,6 +15,7 @@ import (
 
 	corecontracts "github.com/gorazana/core/contracts"
 	"github.com/gorazana/core/facades"
+	"github.com/gorazana/core/i18n"
 	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/core/module"
 	"github.com/gorazana/core/workspace/domain"
@@ -36,10 +37,14 @@ var (
 
 func InstallLocalisation(t *testing.T, app foundation.Application) {
 	t.Helper()
-	catalogues, err := module.Current().CatalogueList()
+	registry, err := module.Of(app)
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := registry.Err(); err != nil {
+		t.Fatal(err)
+	}
+	catalogues := i18n.Catalogues.All(registry)
 	localisation := &Localisation{messages: make(map[string]map[string]string)}
 	for _, catalogue := range catalogues {
 		files, err := fs.ReadDir(catalogue.Files, ".")

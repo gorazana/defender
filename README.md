@@ -83,7 +83,8 @@ Set the initial administrator in `.env`, then migrate and seed:
 # AUTH_SEED_NAME=Administrator          # optional, this is the default
 
 go run . artisan migrate                # users, roles, permissions, pivots, sessions, tokens
-go run . artisan db:seed                # catalogue, roles, then the seed account
+go run . artisan modules:apply          # owner-checked installation catalogues and module hooks
+go run . artisan db:seed                # roles, then the seed account
 npm run dev
 ```
 
@@ -95,7 +96,7 @@ go run . artisan tenant:permissions --all --grant-owner
 ```
 
 Open `/login` and sign in with the seed account. An account holding
-`access.dashboard.view` lands on the workspace home at `/dashboard`; any
+`core.home.view` lands on the workspace home at `/dashboard`; any
 other account lands on `/account`, and a direct request for `/dashboard`
 returns HTTP 403. The seed account receives the `administrator` role, which
 holds every registered permission, so it can open Users, Roles and
@@ -668,7 +669,7 @@ routes.account_sessions.revoke.form({ id: 9 })              // { action: '/accou
 ## Routes
 
 All routes use `core/http.SecurityHeaders()`. The `/dashboard` workspace home
-is a core route (`core.workspace.home`) that requires `access.dashboard.view`.
+is a core route (`core.workspace.home`) that requires `core.home.view`.
 
 ### Sign-in and account
 
@@ -801,7 +802,8 @@ curl -s -b reset.txt -c reset.txt -H "X-CSRF-TOKEN: $TOKEN" \
 
 | Name | Meaning |
 | --- | --- |
-| `access.dashboard.view` | Open the workspace home (`/dashboard`) |
+| `core.home.view` | Open the workspace home (`/dashboard`); declared by Core |
+| `access.dashboard.view` | Previous Home permission; the step-5 upgrade copies its existing role and direct-user grants to `core.home.view` |
 | `access.users.view` | List, view and export accounts |
 | `access.users.create` | Create accounts |
 | `access.users.update` | Edit accounts, change status, reset passwords, bulk actions |
@@ -816,8 +818,8 @@ curl -s -b reset.txt -c reset.txt -H "X-CSRF-TOKEN: $TOKEN" \
 | `access.permissions.create`, `.update`, `.delete` | Reserved for future catalogue tooling; grant nothing today |
 | `access.security_policy.manage` | Change the two-step verification policy settings |
 
-The same catalogue is installed for the landlord (by `AccessPermissionSeeder`)
-and for each tenant (by `tenant:permissions`).
+Core materializes installation declarations through `modules:apply`. Tenant
+catalogues are installed by `tenant:permissions`, using the tenant availability filter.
 
 ## Commands
 
@@ -829,42 +831,33 @@ uses these shared commands:
 | `migrate` | Runs the landlord migrations |
 | `tenant:migrate` | Runs the `member_*` tenant migrations |
 | `db:seed` | Runs every registered seeder, Access included |
-| `db:seed --seeder=AccessDatabaseSeeder` | Permissions → roles → seed account, in order |
-| `db:seed --seeder=AccessPermissionSeeder` | Validates and upserts the catalogue |
+| `modules:apply` | Materializes each owner’s installation catalogue and runs module lifecycle hooks; grants nothing except explicit upgrade migrations |
+| `db:seed --seeder=AccessDatabaseSeeder` | Roles → seed account, in order |
 | `db:seed --seeder=AccessRoleSeeder` | Creates `administrator` and `member` and grants permissions |
 | `db:seed --seeder=AccessUserSeeder` | Creates the `AUTH_SEED_*` account if missing and gives it `administrator`; never changes an existing name or password |
 | `tenant:permissions` | Installs every registered tenant catalogue, Access's included |
 
 ```bash
+go run . artisan modules:apply
 go run . artisan db:seed --seeder=AccessDatabaseSeeder
 go run . artisan tenant:permissions --tenant 1 --grant-owner   # one tenant, also grant its owner role
 ```
 
 How the seeders work:
 
-- All seed logic is in `database/seeders`. `PermissionSeeder.Run` validates and
-  upserts the catalogue, `RoleSeeder.Run` creates roles and grants
-  permissions, and `UserSeeder.Run` creates the seed user, making sure the
-  `administrator` and `member` roles exist first. An empty permission list is
-  not associated.
-- `RoleSeeder` loads the stored permissions, compares them with the registered
-  catalogue and runs `PermissionSeeder` if any is missing, then loads them
-  again. Role seeding therefore works on an empty or partly seeded database.
-  When either role is missing, `UserSeeder` runs `RoleSeeder` directly; the
-  later module `CallOnce` still applies grants after permission seeding.
-- `DatabaseSeeder` (`database/seeders/database_seeder.go`) is the entry point.
-  Its `Run` calls permissions → roles → user with
-  `facades.Seeder().CallOnce`.
-- `providers/lifecycle.go` registers the children first and
-  `AccessDatabaseSeeder` last. Goravel v1.18 runs every registered seeder when
-  none is selected, so `CallOnce` does not repeat the children in that run.
-  Selecting `AccessDatabaseSeeder` alone runs the whole ordered pipeline.
-  On an empty database, run individual signatures in dependency order.
-- Native seeders use Goravel ORM and Hash directly in their own `Run`
-  methods. `RoleSeeder` reads `PermissionSeeder.Definitions`, so seeders
-  persist the module's catalogue rather than maintaining a second list.
-- There are no seed use cases, seed repository ports, seed-only SQL in runtime
-  repositories or custom runners.
+- Core's `modules:apply` validates and persists all installed modules' own
+  installation declarations after migrations and before role/account seeding.
+  Ordinary package upgrades materialize new rows without granting them.
+- `RoleSeeder.Run` creates the generic administrator and member roles and
+  grants the administrator every persisted permission. It never creates
+  permission definitions. `UserSeeder.Run` creates the configured account;
+  if either role is missing it runs the role prerequisite directly.
+- `DatabaseSeeder.Run` calls roles → user with `facades.Seeder().CallOnce`.
+  The provider registers those children first and the entry seeder last.
+  Goravel's native runner handles both the full seed and targeted seeders.
+- After an upgrade, grant new permissions explicitly through role management
+  or the administrator role seeder. Catalogue application alone does not
+  broaden existing grants.
 
 ## Configuration
 
@@ -908,16 +901,17 @@ receives an email pointing to sign-in and password reset.
 
 ### Check a permission from another module
 
-Other modules never import Access. They declare their own catalogue with
-`core/contracts.PermissionDefinition` and check it through Gate:
+Other modules never import Access. They declare their own catalogue through
+`core/contracts/security.Declarations` and check it through Gate:
 
 ```go
-// modules/<group>/reports/permissions.go
-func Permissions() []corecontracts.PermissionDefinition {
-	return []corecontracts.PermissionDefinition{
-		{Name: "reports.definitions.view", Module: "reports", Description: "View report definitions"},
-	}
-}
+// In the module's provider Register(app foundation.Application).
+security.Declarations.Add(module.For(app, "reports"),
+	security.Permission{
+		Name: "reports.definitions.view", Label: "reports.definitions_view",
+		Available: security.TenantOnly,
+	},
+)
 
 // In a controller.
 if facades.Gate(ctx).Denies("reports.definitions.view", nil) {
@@ -927,16 +921,21 @@ return corehttp.SuccessResponse(ctx, contractshttp.Json{"data": report})
 ```
 
 - Names are `<module>.<resource>.<action>` with the first segment equal to
-  `Module`; `core/authz.ValidPermissionName` rejects any other shape in both
-  the landlord seeder and the tenant installer. Duplicate names and
-  conflicting ownership are rejected. Definitions carry module ownership and a
-  description.
-- The module's `module.go` passes its catalogue to its own provider and
-  seeders. Bootstrap collects providers and seeder registrations, not
-  permission definitions. Module seeders persist with
+  the registrar's owner. `core/authz.ValidPermissionName` checks the shape in
+  both the installation seeder and the tenant installer. Duplicate names and
+  conflicting ownership are rejected. `Label` holds the translation key;
+  ownership comes from `module.For(app, owner)`.
+- Declare each name once. `security.TenantOnly` is the default;
+  `security.InstallationOnly` makes a permission available outside a tenant;
+  `security.Everywhere` includes it in both catalogues.
+- Providers contribute declarations to their application's registry.
+  Installation seeders use declarations whose `Available` is not
+  `security.TenantOnly`; tenant catalogues use those whose `Available` is not
+  `security.InstallationOnly`. Module seeders persist with
   `core/authz.SeedPermissions`.
-- Register the Gate ability and seeding through the module's own lifecycle;
-  install tenant catalogues with `module.TenantPermissions`.
+- Register the Gate ability through the module's own lifecycle. The tenant
+  installer reads `security.Declarations`, so `tenant:permissions` also
+  installs newly declared permissions in existing tenants.
 - Access owns the persistence adapter behind the core permission checker.
 
 ### Responses
@@ -977,10 +976,7 @@ singletons:
 | Admin controller | `access.admin_controller` | User, role and permission administration |
 
 - The neutral `security.*` keys are the authoritative provider contracts.
-  `access.landlord_accounts`, `access.tenant_accounts` and
-  `access.member_permissions` remain compatibility aliases to the same
-  instances for applications upgrading from v0.1. New consumers use the
-  constants in `core/contracts`.
+  Consumers use the binding constants in `core/contracts`.
 - `LandlordAccounts.LandlordUserID` finds active accounts for owner selection.
   The additional `LandlordAccountDirectory.LandlordAccountsByID` capability
   reads ID, name, email and status in batches of 500 IDs, always from the
@@ -1014,8 +1010,16 @@ singletons:
   lifecycle in `providers/lifecycle.go`.
 - `TenantPermissionInstaller` is bound by `AccessProvider`, so generated
   tenant modules can install their catalogues without Documentation.
-  `AccessDocumentsProvider` (needs Documentation), `AccessDataProvider` (needs
-  Data) and `AccessPrivacyProvider` (needs Privacy) are optional.
+  `AccessReadSourcesProvider`, `AccessDataProvider` and
+  `AccessPrivacyProvider` implement `module.Integration`. Their `Integrates()`
+  declarations name optional manifest requirements. `Registry.Providers` omits
+  the whole provider when its registry capability is unavailable; a selected
+  provider refuses boot if its actual registry binding is missing or broken.
+  `AccessDataProvider` declares `access.password_hasher ^1` as a required
+  capability because its callbacks consume the hasher bound by another
+  provider. Custom personal-data registration calls `AccountPersonalData(app)`
+  with the owning application; its account-person unlink callback resolves
+  through that application and preserves typed operation errors.
 - The same port removes a module's catalogue for `module:purge`.
   `Prunable(ctx, module)` counts the permission rows that module owns in the
   organisation in `ctx` and the role and user grants that name them;
@@ -1068,15 +1072,20 @@ Keep `Factory()` bindings on persistence entities, never on domain types.
 Other modules own their factories in their own `database/factories`.
 Production seeders never call factories.
 
-### Guided Help
+### Help articles
 
-The provider registers the Help guides, articles and tasks `access.invite`,
-`access.mfa` and `access.profile`. English and French articles live in
-`providers/help_articles`; guide anchors stay on the existing controls.
-Completion reads stored data (or an explicit core capability) after
-immutable actor, scope and ability checks; clicking through a guide never
-completes a task. See [Help](https://github.com/elcomware/enterprise-starter/blob/d1e7d9d1d755615f44a76e916f890f6414802610/modules/content/help/README.md) for audience and
-contract semantics.
+The provider contributes the content items `access.invite`, `access.mfa` and
+`access.profile` through `ui.Help`. English and French articles live in
+`providers/help_articles`.
+
+The invitation item points to `access.users.index` and follows that page's
+`access.users.view` permission. The MFA and profile items point to
+`auth.account`, available to a signed-in actor. Core checks the destination's
+`pipeline.RouteRule` for the current request, including the application's Gate
+hooks and current grants.
+
+The coordinated step-5 release removes Help completion tasks and guided
+steps. Modules can keep their own progress logic on their own pages.
 
 ## Testing
 

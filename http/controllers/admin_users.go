@@ -12,6 +12,7 @@ import (
 
 	"github.com/gorazana/core/facades"
 	corehttp "github.com/gorazana/core/http"
+	"github.com/gorazana/core/kernel/errs"
 	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/core/module"
 	"github.com/gorazana/defender/contracts"
@@ -196,7 +197,10 @@ func (c *AdminController) Users(ctx contractshttp.Context) contractshttp.Respons
 	if err != nil {
 		return corehttp.ErrorResponse(ctx, err, corehttp.ResponseOptions{Redirect: "/dashboard"})
 	}
-	pageProps := c.usersPageProps(ctx, page, view, roles, shell.Actor.ID, nil)
+	pageProps, err := c.usersPageProps(ctx, page, view, roles, shell.Actor.ID, nil)
+	if err != nil {
+		return corehttp.ErrorResponse(ctx, err, corehttp.ResponseOptions{Redirect: view.URL()})
+	}
 	return corehttp.SuccessResponse(ctx, map[string]any{"data": page.Users, "total": page.Total}, corehttp.ResponseOptions{
 		Component: "access/admin/Users",
 		Props:     pageProps,
@@ -247,7 +251,10 @@ func (c *AdminController) ShowUser(ctx contractshttp.Context) contractshttp.Resp
 	frame.AddCrumb(user.Name, view.At(base))
 
 	drawer := c.buildUserViewDrawer(ctx, shell.Actor.ID, user, manageable, view)
-	pageProps := c.usersPageProps(ctx, page, view, roles, shell.Actor.ID, drawer)
+	pageProps, err := c.usersPageProps(ctx, page, view, roles, shell.Actor.ID, drawer)
+	if err != nil {
+		return corehttp.ErrorResponse(ctx, err, corehttp.ResponseOptions{Redirect: view.URL()})
+	}
 	return corehttp.SuccessResponse(ctx, map[string]any{"data": user}, corehttp.ResponseOptions{
 		Component: "access/admin/Users",
 		Props:     pageProps,
@@ -319,7 +326,10 @@ func (c *AdminController) userForm(ctx contractshttp.Context, frame *corehttp.Fr
 	roles, groups := accessOptions(ctx, grantable, selection(old, "roles", roleIDs), selection(old, "permissions", permissionIDs))
 
 	drawer := c.buildUserFormDrawer(ctx, actorID, user, name, email, status, old, roles, groups, view)
-	pageProps := c.usersPageProps(ctx, page, view, listRoles, actorID, drawer)
+	pageProps, err := c.usersPageProps(ctx, page, view, listRoles, actorID, drawer)
+	if err != nil {
+		return corehttp.ErrorResponse(ctx, err, corehttp.ResponseOptions{Redirect: view.URL()})
+	}
 
 	return corehttp.SuccessResponse(ctx, map[string]any{"data": map[string]any{"roles": roles, "permissions": groups}}, corehttp.ResponseOptions{
 		Component: "access/admin/Users",
@@ -329,7 +339,7 @@ func (c *AdminController) userForm(ctx contractshttp.Context, frame *corehttp.Fr
 	})
 }
 
-func (c *AdminController) usersPageProps(ctx contractshttp.Context, page contracts.UserPage, view listView, roles []contracts.RoleSummary, actorID uint, drawer *props.UserDrawer) props.UsersPage {
+func (c *AdminController) usersPageProps(ctx contractshttp.Context, page contracts.UserPage, view listView, roles []contracts.RoleSummary, actorID uint, drawer *props.UserDrawer) (props.UsersPage, error) {
 	query, _ := readUserQuery(ctx)
 	gate := facades.Gate(ctx)
 	canCreate, canUpdate, canDelete := gate.Allows("access.users.create", nil), gate.Allows("access.users.update", nil), gate.Allows("access.users.delete", nil)
@@ -525,8 +535,18 @@ func (c *AdminController) usersPageProps(ctx contractshttp.Context, page contrac
 	}
 
 	inviteHelpURL := ""
-	if _, registered := module.Current().NamedRoute("help.article_page"); registered {
-		inviteHelpURL = module.URL("help.article_page", module.Params{"article": "access.invite"})
+	registry, err := module.Of(facades.App())
+	if err != nil {
+		return props.UsersPage{}, err
+	}
+	helpRoute, err := registry.NamedRoute("help.article_page")
+	if err == nil {
+		inviteHelpURL, err = helpRoute.Build(module.Params{"article": "access.invite"}, nil)
+		if err != nil {
+			return props.UsersPage{}, err
+		}
+	} else if errs.KindOf(err) != errs.NotFound {
+		return props.UsersPage{}, err
 	}
 	return props.UsersPage{
 		OneTimeReveal: pullTemporaryPassword(ctx),
@@ -548,7 +568,7 @@ func (c *AdminController) usersPageProps(ctx contractshttp.Context, page contrac
 		Drawer:        drawer,
 		CloseURL:      view.URL(),
 		InviteHelpURL: inviteHelpURL,
-	}
+	}, nil
 }
 
 func (c *AdminController) buildUserViewDrawer(ctx contractshttp.Context, actorID uint, user *domain.User, manageable bool, view listView) *props.UserDrawer {

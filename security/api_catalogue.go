@@ -5,6 +5,7 @@ import (
 	"errors"
 	"github.com/gorazana/core/authz"
 	corecontracts "github.com/gorazana/core/contracts"
+	coresecurity "github.com/gorazana/core/contracts/security"
 	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/defender/contracts"
 	"github.com/gorazana/defender/database/repositories"
@@ -27,7 +28,7 @@ func NewAPIGrantCatalogue() *APIGrantCatalogue {
 		return repositories.NewUsers(), nil
 	}}
 }
-func (c APIGrantCatalogue) Available(ctx context.Context, id uint) ([]corecontracts.PermissionDefinition, error) {
+func (c APIGrantCatalogue) Available(ctx context.Context, id uint) ([]coresecurity.Permission, error) {
 	if corecontracts.IdentityKindOf(id) != corecontracts.IdentityHuman {
 		return nil, nil
 	}
@@ -46,7 +47,7 @@ func (c APIGrantCatalogue) Available(ctx context.Context, id uint) ([]corecontra
 		return nil, nil
 	}
 	tenant := scope.From(ctx).Tenant != 0
-	result := []corecontracts.PermissionDefinition{}
+	result := []coresecurity.Permission{}
 	for _, permission := range user.EffectivePermissions() {
 		if !authz.ValidPermissionName(permission.Name, permission.Module) || permission.Module == "support" {
 			continue
@@ -55,7 +56,7 @@ func (c APIGrantCatalogue) Available(ctx context.Context, id uint) ([]corecontra
 		if tenant && strings.HasPrefix(parts[1], "platform_") {
 			continue
 		}
-		result = append(result, corecontracts.PermissionDefinition{Name: permission.Name, Module: permission.Module, Description: labels.PermissionDescription(ctx, permission.Name, permission.Module, permission.Description)})
+		result = append(result, coresecurity.Permission{Name: permission.Name, Label: labels.PermissionDescription(ctx, permission.Name, permission.Module, permission.Description)})
 	}
 	return result, nil
 }

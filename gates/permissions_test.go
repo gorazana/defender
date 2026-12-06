@@ -3,10 +3,16 @@ package gates_test
 import (
 	"context"
 	"errors"
-	"strings"
+	"fmt"
 	"testing"
 
+	"github.com/goravel/framework/contracts/foundation"
 	corecontracts "github.com/gorazana/core/contracts"
+	coresecurity "github.com/gorazana/core/contracts/security"
+	"github.com/gorazana/core/kernel/errs"
+	"github.com/gorazana/core/module"
+	"github.com/gorazana/core/module/manifest"
+	"github.com/gorazana/core/testing/fakes"
 	"github.com/gorazana/defender/contracts"
 	"github.com/gorazana/defender/gates"
 
@@ -39,6 +45,25 @@ func TestPermissionsRequireExplicitGrant(t *testing.T) {
 				t.Fatalf("unexpected denial: %q", response.Message())
 			}
 		})
+	}
+}
+
+func TestPermissionsRejectMissingSessionBeforeGateMutation(t *testing.T) {
+	var typedNil sessionFunc
+	for _, sessions := range []contracts.Session{nil, typedNil} {
+		gate := access.NewGate(t.Context())
+		err := gates.RegisterPermissions(permissionApp(t), gate, "access", []coresecurity.Permission{{Name: "access.users.view"}}, sessions,
+			checkerFunc(func(context.Context, uint, string) (bool, error) {
+				t.Fatal("invalid registration queried permissions")
+				return true, nil
+			}), mocklog.NewLog(t))
+		var typed *errs.Error
+		if !errors.As(err, &typed) || typed == nil || typed.Kind != errs.Invalid {
+			t.Fatalf("missing session = %#v", err)
+		}
+		if gate.Allows("access.users.view", nil) {
+			t.Fatal("invalid session registered a grant")
+		}
 	}
 }
 
@@ -127,9 +152,11 @@ func TestPermissionLookupErrorIsLoggedAndDenied(t *testing.T) {
 			logger.EXPECT().WithContext(ctx).Return(logger).Once()
 			logger.EXPECT().Errorf("Permission lookup failed: %v", lookupError).Once()
 			gate := access.NewGate(ctx)
-			gates.RegisterPermissions(gate, []corecontracts.PermissionDefinition{{Module: "access", Name: "access.users.view"}},
+			if err := gates.RegisterPermissions(permissionApp(t), gate, "access", []coresecurity.Permission{{Name: "access.users.view"}},
 				sessionFunc(func(context.Context) (uint, error) { return 37, nil }),
-				checkerFunc(func(context.Context, uint, string) (bool, error) { return allowed, lookupError }), logger)
+				checkerFunc(func(context.Context, uint, string) (bool, error) { return allowed, lookupError }), logger); err != nil {
+				t.Fatal(err)
+			}
 
 			response := gate.Inspect("access.users.view", nil)
 			if response.Allowed() || response.Message() != "Permission is required." {
@@ -167,13 +194,29 @@ func TestPermissionChecksUseEachRequestContext(t *testing.T) {
 
 func permissionGate(t *testing.T, sessions contracts.Session, checker corecontracts.PermissionChecker, names ...string) contractsaccess.Gate {
 	t.Helper()
-	definitions := make([]corecontracts.PermissionDefinition, len(names))
+	definitions := make([]coresecurity.Permission, len(names))
 	for i, name := range names {
-		definitions[i] = corecontracts.PermissionDefinition{Module: strings.SplitN(name, ".", 2)[0], Name: name}
+		definitions[i] = coresecurity.Permission{Name: name}
 	}
 	gate := access.NewGate(context.Background())
-	gates.RegisterPermissions(gate, definitions, sessions, checker, mocklog.NewLog(t))
+	if err := gates.RegisterPermissions(permissionApp(t), gate, "access", definitions, sessions, checker, mocklog.NewLog(t)); err != nil {
+		t.Fatal(err)
+	}
 	return gate
+}
+
+func permissionApp(t testing.TB) foundation.Application {
+	t.Helper()
+	app := fakes.App(t)
+	core := module.New([]byte(fmt.Sprintf(`{"schema":2,"key":"core","package":%q,"version":%q,"core":%q,"title":"Core","summary":"Permission gate fixture"}`, manifest.CorePackage, module.CoreVersion, "^"+module.CoreVersion)))
+	owner := module.New([]byte(fmt.Sprintf(`{"schema":2,"key":"access","package":"example.test/fixture","version":"0.0.0","core":%q,"title":"Fixture","summary":"Permission gate fixture"}`, "^"+module.CoreVersion)))
+	registry := module.NewRegistry(core, owner)
+	module.Bind(app, registry)
+	registry.Providers(app.MakeConfig())
+	if err := registry.Finalize(); err != nil {
+		t.Fatal(err)
+	}
+	return app
 }
 
 type sessionFunc func(context.Context) (uint, error)

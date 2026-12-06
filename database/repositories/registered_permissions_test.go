@@ -1,10 +1,9 @@
 package repositories
 
 import (
+	coresecurity "github.com/gorazana/core/contracts/security"
 	"strings"
 	"testing"
-
-	corecontracts "github.com/gorazana/core/contracts"
 )
 
 func TestRegisteredTenantCatalogueAcceptsOnlyDeclaredTenancyCapabilities(t *testing.T) {
@@ -18,13 +17,13 @@ func TestRegisteredTenantCatalogueAcceptsOnlyDeclaredTenancyCapabilities(t *test
 		{"tenancy.profile.delete", "tenancy", false},
 		{"tenancy.tenants.update", "tenancy", false},
 		{"tenancy.platform_tenants.view", "tenancy", false},
-		{"tenancy.profile.view", "other", false},
+		{"tenancy..profile.view", "tenancy", false},
 		{"access.users.view", "access", true},
 		{"access.platform_users.view", "access", false},
 		{"documentation.templates.view", "documentation", true},
 	} {
 		t.Run(tc.name+"/"+tc.owner, func(t *testing.T) {
-			d := corecontracts.PermissionDefinition{Name: tc.name, Module: tc.owner}
+			d := coresecurity.Permission{Name: tc.name}
 			if got := registeredPermissionAllowed(d, trusted); got != tc.want {
 				t.Fatalf("accepted = %v, want %v", got, tc.want)
 			}
@@ -33,7 +32,7 @@ func TestRegisteredTenantCatalogueAcceptsOnlyDeclaredTenancyCapabilities(t *test
 			}
 		})
 	}
-	if registeredPermissionAllowed(corecontracts.PermissionDefinition{Name: "tenancy.profile.view", Module: "tenancy", Description: strings.Repeat("x", 256)}, trusted) {
+	if registeredPermissionAllowed(coresecurity.Permission{Name: "tenancy.profile.view", Label: strings.Repeat("x", 256)}, trusted) {
 		t.Fatal("oversized description accepted")
 	}
 }

@@ -16,11 +16,11 @@ import (
 	contractsfilesystem "github.com/goravel/framework/contracts/filesystem"
 	contractshttp "github.com/goravel/framework/contracts/http"
 	"github.com/goravel/framework/foundation"
-	mocksfoundation "github.com/goravel/framework/mocks/foundation"
 	goravelgin "github.com/goravel/gin"
 	corecontracts "github.com/gorazana/core/contracts"
 	coredomain "github.com/gorazana/core/domain"
 	corehttp "github.com/gorazana/core/http"
+	"github.com/gorazana/core/testing/fakes"
 	"github.com/gorazana/defender/domain"
 	"github.com/gorazana/defender/usecases"
 )
@@ -100,13 +100,11 @@ func avatarTestContext(method, path, version string) (contractshttp.Context, *ht
 func avatarTestApp(t *testing.T) *avatarIdentity {
 	t.Helper()
 	original := foundation.App
-	app := mocksfoundation.NewApplication(t)
+	app := fakes.App(t)
 	foundation.App = app
 	t.Cleanup(func() { foundation.App = original })
-	app.EXPECT().Make(corecontracts.TranslatorBinding).Return(nil, errors.New("not installed")).Maybe()
-	app.EXPECT().Make(corecontracts.AuditWriterBinding).Return(nil, errors.New("not installed")).Maybe()
 	identity := &avatarIdentity{}
-	app.EXPECT().Make(corecontracts.CurrentIdentityBinding).Return(identity, nil).Maybe()
+	app.Instance(corecontracts.CurrentIdentityBinding, identity)
 	return identity
 }
 

@@ -87,7 +87,7 @@ func TestSessionsAndInvitations(t *testing.T) {
 	app := accessfixture.Boot(t)
 	accessfixture.InstallLocalisation(t, app)
 	accessfixture.InstallMail(app)
-	for _, command := range []string{"migrate", "db:seed"} {
+	for _, command := range []string{"migrate", accessfixture.InstallModulesCommand(t, app), "db:seed"} {
 		if err := app.MakeArtisan().Call(command); err != nil {
 			t.Fatal(command, err)
 		}
@@ -184,13 +184,23 @@ func TestSessionsAndInvitations(t *testing.T) {
 	if _, _, err := accounts.ProvisionOwner(scoped, corecontracts.TenantOwnerInput{Name: "Owner", Email: "owner@example.test", Password: password}); err != nil {
 		t.Fatal(err)
 	}
+	// Complete the explicit owner-onboarding flow: ProvisionOwner grants
+	// Access's catalogue; the installer adds all registered tenant rights,
+	// including Core Home, while the same tenant operation lock is held.
+	installer, err := facades.Resolve[corecontracts.TenantPermissionInstaller](corecontracts.TenantPermissionsBinding)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := installer.InstallRegistered(scoped, true); err != nil {
+		t.Fatal(err)
+	}
 	release()
 	owner := browser("northwind.example.test")
 	owner.Login("owner@example.test", password)
 	// D10: a signed-in person opening "/" or the sign-in page lands on the
 	// home of their own realm, never on the sign-in form.
 	for _, signedIn := range []*featuretest.Client{platform, owner} {
-		if !featuretest.ModuleInstalled("cms") {
+		if !featuretest.ModuleInstalled(app, "cms") {
 			if status, to := visit(signedIn, "/"); status != 302 || to != "/login" {
 				t.Fatalf("%s / = %d to %q", signedIn.Host, status, to)
 			}

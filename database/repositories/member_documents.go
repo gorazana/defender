@@ -6,12 +6,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/goravel/framework/contracts/foundation"
+
 	coreauthz "github.com/gorazana/core/authz"
 	corecontracts "github.com/gorazana/core/contracts"
+	coresecurity "github.com/gorazana/core/contracts/security"
 	coredatabase "github.com/gorazana/core/database"
 	coredomain "github.com/gorazana/core/domain"
 	"github.com/gorazana/core/facades"
-	"github.com/gorazana/core/module"
 	"github.com/gorazana/defender/contracts"
 	"github.com/gorazana/defender/database/entities"
 	"github.com/gorazana/defender/database/mappers"
@@ -22,10 +24,10 @@ import (
 // tenant in ctx and, when grantOwner is set, grants it to the provisioned
 // owner role only. Access and tenancy catalogues keep their own path;
 // a permission owned by a different module is never taken over.
-func InstallMemberPermissions(ctx context.Context, definitions []corecontracts.PermissionDefinition, grantOwner bool) (int, error) {
+func InstallMemberPermissions(ctx context.Context, definitions []coresecurity.Permission, grantOwner bool) (int, error) {
 	defer grantsChanged(ctx)
 	for _, d := range definitions {
-		if !coreauthz.ValidPermissionName(d.Name, d.Module) || d.Module == "access" || d.Module == "tenancy" || len(d.Description) > 255 {
+		if !coreauthz.ValidPermissionName(d.Name, permissionOwner(d.Name)) || permissionOwner(d.Name) == "access" || permissionOwner(d.Name) == "tenancy" || len(d.Label) > 255 {
 			return 0, corecontracts.ErrPermissionOutsideCatalogue
 		}
 	}
@@ -37,28 +39,24 @@ func InstallMemberPermissions(ctx context.Context, definitions []corecontracts.P
 }
 
 // InstallRegisteredPermissions installs every registered tenant catalogue
-// (module.TenantPermissions) in the tenant in ctx, Access's own tenant
+// from security.Declarations in the tenant in ctx, Access's own tenant
 // catalogue included, in one transaction. It is idempotent; grantOwner adds
 // them to the provisioned owner role only and never removes a grant.
-func InstallRegisteredPermissions(ctx context.Context, definitions []corecontracts.PermissionDefinition, grantOwner bool) (int, error) {
+func InstallRegisteredPermissions(ctx context.Context, app foundation.Application, definitions []coresecurity.Permission, grantOwner bool) (int, error) {
 	defer grantsChanged(ctx)
 	// Tenancy also owns tenant-profile capabilities. Admit only the exact
 	// tenant definitions its provider registered, keeping its landlord
 	// administration catalogue outside every tenant store.
 	trustedTenancy := map[string]bool{}
 	for _, definition := range definitions {
-		if definition.Module != "tenancy" {
+		if permissionOwner(definition.Name) != "tenancy" {
 			continue
 		}
-		registered, err := module.Current().TenantPermissionList()
+		registered, err := registeredTenancyPermissions(app)
 		if err != nil {
 			return 0, err
 		}
-		for _, allowed := range registered {
-			if allowed.Module == "tenancy" {
-				trustedTenancy[allowed.Name] = true
-			}
-		}
+		trustedTenancy = registered
 		break
 	}
 	for _, d := range definitions {
@@ -73,13 +71,7 @@ func InstallRegisteredPermissions(ctx context.Context, definitions []corecontrac
 	return installMemberPermissions(db, definitions, grantOwner)
 }
 
-func registeredPermissionAllowed(d corecontracts.PermissionDefinition, trustedTenancy map[string]bool) bool {
-	return coreauthz.ValidPermissionName(d.Name, d.Module) && len(d.Description) <= 255 &&
-		(d.Module != "access" || accessTenantPermission(d)) &&
-		(d.Module != "tenancy" || trustedTenancy[d.Name])
-}
-
-func installMemberPermissions(db coredatabase.TenantDB, definitions []corecontracts.PermissionDefinition, grantOwner bool) (int, error) {
+func installMemberPermissions(db coredatabase.TenantDB, definitions []coresecurity.Permission, grantOwner bool) (int, error) {
 	added := 0
 	err := db.Transaction(func(tx coredatabase.TenantDB) error {
 		added = 0
@@ -96,16 +88,16 @@ func installMemberPermissions(db coredatabase.TenantDB, definitions []corecontra
 				if err != nil {
 					return err
 				}
-				entity := mappers.MemberPermissionToEntity(tx.TenantID, id, d, now)
+				entity := mappers.MemberPermissionToEntity(tx.TenantID, id, permissionOwner(d.Name), d, now)
 				if err := tx.Create(&entity); err != nil {
 					return err
 				}
 				ids = append(ids, id)
 				added++
-			case current[0].Module != d.Module:
+			case current[0].Module != permissionOwner(d.Name):
 				return corecontracts.ErrPermissionOutsideCatalogue
 			default:
-				if _, err := tx.Model(&entities.MemberPermission{}).Where("id = ?", current[0].ID).Update(map[string]any{"description": d.Description, "updated_at": now}); err != nil {
+				if _, err := tx.Model(&entities.MemberPermission{}).Where("id = ?", current[0].ID).Update(map[string]any{"description": d.Label, "updated_at": now}); err != nil {
 					return err
 				}
 				ids = append(ids, current[0].ID)

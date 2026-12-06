@@ -2,13 +2,15 @@ package providers
 
 import (
 	"context"
-	"errors"
-	"fmt"
-	"strconv"
 	"time"
 
+	"github.com/goravel/framework/contracts/binding"
+	"github.com/goravel/framework/contracts/config"
+	"github.com/goravel/framework/contracts/foundation"
+
 	corecontracts "github.com/gorazana/core/contracts"
-	"github.com/gorazana/core/facades"
+	"github.com/gorazana/core/jobs"
+	"github.com/gorazana/core/kernel/errs"
 	"github.com/gorazana/core/module"
 	"github.com/gorazana/defender/security"
 	"github.com/gorazana/defender/usecases"
@@ -22,55 +24,72 @@ const SessionPruneJob = "access.sessions_prune"
 
 // sessionLifetime is the configured session lifetime (SESSION_LIFETIME,
 // minutes), the idle limit of the session index.
-func sessionLifetime() time.Duration {
-	return time.Duration(facades.Config().GetInt("session.lifetime", 120)) * time.Minute
+func sessionLifetime(cfg config.Config) time.Duration {
+	return time.Duration(cfg.GetInt("session.lifetime", 120)) * time.Minute
 }
 
 // sessionPruner builds the pruning use case. The job only runs under the
 // Jobs worker, whose provider requires the tenancy operations binding, so
 // a binding that does not resolve is a fault: the run fails (and retries)
 // rather than pruning the platform alone and reporting success.
-func sessionPruner(run corecontracts.JobRun) (usecases.SessionPruner, error) {
-	operations, err := facades.Resolve[corecontracts.TenantOperations](corecontracts.TenantOperationsBinding)
+func sessionPruner(app foundation.Application) (usecases.SessionPruner, error) {
+	registry, err := module.Of(app)
 	if err != nil {
-		return usecases.SessionPruner{}, fmt.Errorf("session pruning needs tenant operations: %w", err)
+		return usecases.SessionPruner{}, err
 	}
-	pruner := usecases.SessionPruner{Store: security.Store(), Tenants: operations, Idle: sessionLifetime()}
-	if run != nil {
-		pruner.Cancelled = run.Cancelled
+	if _, err := registry.Observe(); err != nil {
+		return usecases.SessionPruner{}, integrationFailure("core.modules", err)
 	}
-	return pruner, nil
+	cfg, err := resolveIntegration[config.Config](app, binding.Config)
+	if err != nil {
+		return usecases.SessionPruner{}, err
+	}
+	operations, err := resolveIntegration[corecontracts.TenantOperations](app, corecontracts.TenantOperationsBinding)
+	if err != nil {
+		return usecases.SessionPruner{}, err
+	}
+	return usecases.SessionPruner{Store: security.Store(), Tenants: operations, Idle: sessionLifetime(cfg)}, nil
 }
 
-// HandleSessionPrune is the access.sessions_prune handler.
-func HandleSessionPrune(ctx context.Context, run corecontracts.JobRun) error {
-	pruner, err := sessionPruner(run)
-	if err != nil {
-		if run != nil {
-			_ = run.Stage(ctx, "pruned", map[string]string{"tenancy": "unavailable"})
+func pruneSessions(app foundation.Application, ctx context.Context) (err error) {
+	defer func() {
+		if failure := recover(); failure != nil {
+			const code = "access.sessions_prune.failed"
+			err = errs.New(errs.Internal, code, "")
+			if cause, ok := failure.(error); ok {
+				err = errs.Wrap(cause, errs.KindOf(cause), code)
+			}
 		}
+	}()
+	if ctx == nil {
+		return errs.New(errs.Invalid, "access.sessions_prune.invalid_context", "")
+	}
+	if err := ctx.Err(); err != nil {
+		return errs.Wrap(err, errs.Timeout, "")
+	}
+	pruner, err := sessionPruner(app)
+	if err != nil {
 		return err
 	}
-	result, err := pruner.Prune(ctx)
-	if errors.Is(err, usecases.ErrSessionPruneCancelled) {
-		err = corecontracts.ErrJobCancelled
+	_, err = pruner.Prune(ctx)
+	if err == nil {
+		err = ctx.Err()
 	}
-	if run != nil {
-		facts := map[string]string{"expired": strconv.Itoa(result.Expired), "purged": strconv.Itoa(result.Purged),
-			"tenants": strconv.Itoa(result.Tenants), "skipped": strconv.Itoa(result.Skipped), "truncated": strconv.FormatBool(result.Truncated)}
-		if stageErr := run.Stage(ctx, "pruned", facts); err == nil {
-			err = stageErr
-		}
+	if err == nil {
+		return nil
 	}
-	return err
+	return errs.Wrap(err, errs.KindOf(err), errs.CodeOf(err))
 }
 
 // registerSessionPruning declares the job and its nightly schedule. One
 // platform run covers every tenant: the use case enters each through
 // TenantOperations (operation lock and tenant scope), so a tenant cannot
 // switch off the expiry of its own stale sessions.
-func registerSessionPruning() {
-	module.JobTypes("access", corecontracts.JobDefinition{Type: SessionPruneJob, Version: 1, Timeout: 30 * time.Minute, MaxAttempts: 3,
-		Backoff: 5 * time.Minute, Concurrency: corecontracts.JobConcurrencyType, Handle: HandleSessionPrune})
-	module.ScheduledTasks("access", corecontracts.ScheduledTask{Key: SessionPruneJob, Job: SessionPruneJob, Cron: "41 2 * * *", Scope: corecontracts.SchedulePlatform, Enabled: true})
+func registerSessionPruning(app foundation.Application) {
+	r := module.For(app, "access")
+	jobs.Jobs.Add(r, jobs.Definition{Name: SessionPruneJob, Timeout: 30 * time.Minute, MaxAttempts: 3,
+		Backoff: 5 * time.Minute, Unique: true, Handle: jobs.Handler(func(ctx context.Context, _ struct{}) error {
+			return pruneSessions(app, ctx)
+		})})
+	jobs.Schedule.Add(r, jobs.Task{Name: SessionPruneJob, Job: SessionPruneJob, Cron: "41 2 * * *", Per: jobs.Installation})
 }

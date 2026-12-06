@@ -2,6 +2,7 @@ package repositories
 
 import (
 	"context"
+	coresecurity "github.com/gorazana/core/contracts/security"
 	"slices"
 	"testing"
 
@@ -9,7 +10,6 @@ import (
 	sqlitedriver "github.com/ncruces/go-sqlite3/driver"
 
 	"github.com/gorazana/core/authz/permissionset"
-	corecontracts "github.com/gorazana/core/contracts"
 	"github.com/gorazana/defender/contracts"
 	"github.com/gorazana/defender/domain"
 )
@@ -35,11 +35,11 @@ func traceStatements(t *testing.T, p memberTestProvider, ctx context.Context) *i
 	return &count
 }
 
-var permissionSetCatalogue = []corecontracts.PermissionDefinition{
-	{Name: "access.users.view", Module: "access", Description: "View users"},
-	{Name: "access.users.create", Module: "access", Description: "Create users"},
-	{Name: "access.roles.view", Module: "access", Description: "View roles"},
-	{Name: "access.roles.create", Module: "access", Description: "Create roles"},
+var permissionSetCatalogue = []coresecurity.Permission{
+	{Name: "access.users.view", Label: "View users"},
+	{Name: "access.users.create", Label: "Create users"},
+	{Name: "access.roles.view", Label: "View roles"},
+	{Name: "access.roles.create", Label: "Create roles"},
 }
 
 // PERF-F4: one statement returns direct and role grants of an active account,

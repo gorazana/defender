@@ -1,13 +1,12 @@
 package fixture
 
 import (
+	accessfixture "app/tests/packages/access/feature/fixture"
 	"context"
 	"errors"
 	"fmt"
-	"net/url"
-	"path/filepath"
-	accessfixture "app/tests/packages/access/feature/fixture"
 	core "github.com/gorazana/core/contracts"
+	coresecurity "github.com/gorazana/core/contracts/security"
 	"github.com/gorazana/core/facades"
 	"github.com/gorazana/core/http/featuretest"
 	"github.com/gorazana/defender/contracts"
@@ -15,6 +14,8 @@ import (
 	"github.com/gorazana/defender/database/repositories"
 	"github.com/gorazana/defender/domain"
 	"github.com/gorazana/defender/usecases"
+	"net/url"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -66,7 +67,7 @@ func Run(t *testing.T, dsn string) {
 		}
 	}
 	app := accessfixture.Boot(t)
-	for _, cmd := range []string{"migrate", "migrate", "db:seed"} {
+	for _, cmd := range []string{"migrate", "migrate", accessfixture.InstallModulesCommand(t, app), "db:seed"} {
 		if e := app.MakeArtisan().Call(cmd); e != nil {
 			t.Fatal(e)
 		}
@@ -97,7 +98,7 @@ func Run(t *testing.T, dsn string) {
 			t.Fatal(e)
 		}
 		installer, _ := facades.Resolve[core.TenantPermissionInstaller](core.TenantPermissionsBinding)
-		if _, e := installer.Install(ctx, []core.PermissionDefinition{{Name: "sso.providers.manage", Module: "sso", Description: "Manage SSO"}}, true); e != nil {
+		if _, e := installer.Install(ctx, []coresecurity.Permission{{Name: "sso.providers.manage", Label: "Manage SSO"}}, true); e != nil {
 			t.Fatal(e)
 		}
 		users, roles, _, checker, e := repositories.NewMemberRepositories(ctx)

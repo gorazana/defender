@@ -39,7 +39,7 @@ func (memberAccounts) build(ctx context.Context) (*usecases.MemberAccounts, erro
 	links, _ := facades.Resolve[corecontracts.AccountPersonLinks](corecontracts.AccountPersonLinksBinding)
 	return &usecases.MemberAccounts{
 		Manage: usecases.NewManageUsers(users, roles, permissions, passwords), Users: users, Roles: roles,
-		Records: repositories.PersonAccounts{}, Invitations: recovery(users, users, passwords),
+		Records: repositories.PersonAccounts{}, Invitations: recovery(users, passwords),
 		Compose: func(ctx context.Context) usecases.Compose { return security.InviteMail(ctx) },
 		Allows:  checker.Allows, Links: links,
 		Audit:   func(ctx context.Context, event corecontracts.AuditEvent) { corehttp.Audit(ctx, event) },

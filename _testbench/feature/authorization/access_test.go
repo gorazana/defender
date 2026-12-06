@@ -3,7 +3,11 @@ package authorization_test
 import (
 	"encoding/json"
 	contractshttp "github.com/goravel/framework/contracts/http"
+	"github.com/goravel/framework/contracts/route"
+	"github.com/gorazana/core/authz"
 	corecontracts "github.com/gorazana/core/contracts"
+	coresecurity "github.com/gorazana/core/contracts/security"
+	coredatabase "github.com/gorazana/core/database"
 	"github.com/gorazana/core/http/inertiatest"
 	"github.com/gorazana/core/module"
 	"github.com/gorazana/core/workspace"
@@ -22,7 +26,6 @@ import (
 	"fmt"
 	"github.com/gorazana/core/facades"
 	corehttp "github.com/gorazana/core/http"
-	accessmodule "github.com/gorazana/defender"
 	accesscontracts "github.com/gorazana/defender/contracts"
 	"github.com/gorazana/defender/database/entities"
 	"github.com/gorazana/defender/database/repositories"
@@ -39,20 +42,39 @@ func TestAuthorizationSeedingRelationsAndBackendLogin(t *testing.T) {
 		config.Add(key, value)
 		t.Cleanup(func() { config.Add(key, previous) })
 	}
-	app := accessfixture.Boot(t)
+	app := accessfixture.Boot(t, func(router route.Router) {
+		router.Get("/_test/shared-gate", func(ctx contractshttp.Context) contractshttp.Response {
+			if facades.Gate(ctx).Allows("core.home.view", nil) {
+				return ctx.Response().Success().String("allowed")
+			}
+			return ctx.Response().String(403, "denied")
+		})
+		router.Get("/_test/response/{kind}", func(ctx contractshttp.Context) contractshttp.Response {
+			switch ctx.Request().Route("kind") {
+			case "failed":
+				return corehttp.FailedResponse(ctx, 418, "")
+			case "error":
+				return corehttp.ErrorResponse(ctx, errors.New("sensitive-database-details"))
+			default:
+				return corehttp.NoContentResponse(ctx)
+			}
+		})
+		router.Get("/_test/session-mark", func(ctx contractshttp.Context) contractshttp.Response {
+			ctx.Request().Session().Put("old-private-state", "must-disappear")
+			return ctx.Response().Success().String("ok")
+		})
+		router.Get("/_test/session-check", func(ctx contractshttp.Context) contractshttp.Response {
+			return ctx.Response().Success().String("%v", ctx.Request().Session().Get("old-private-state", "empty"))
+		})
+	})
 	accessfixture.InstallLocalisation(t, app)
 	// These capabilities must resolve with Defender as the only feature module.
-	// Legacy names retain compatibility while the neutral security keys own
-	// the provider instances and are the contracts used by new consumers.
 	for key, accepts := range map[string]func(any) bool{
 		corecontracts.CurrentIdentityBinding:   func(value any) bool { _, ok := value.(corecontracts.CurrentIdentity); return ok },
 		corecontracts.PermissionCheckerBinding: func(value any) bool { _, ok := value.(corecontracts.PermissionChecker); return ok },
 		corecontracts.LandlordAccountsBinding:  landlordAccountPorts,
-		"access.landlord_accounts":             landlordAccountPorts,
 		corecontracts.TenantAccountsBinding:    func(value any) bool { _, ok := value.(corecontracts.TenantAccounts); return ok },
-		"access.tenant_accounts":               func(value any) bool { _, ok := value.(corecontracts.TenantAccounts); return ok },
 		corecontracts.TenantPermissionsBinding: func(value any) bool { _, ok := value.(corecontracts.TenantPermissionInstaller); return ok },
-		"access.member_permissions":            func(value any) bool { _, ok := value.(corecontracts.TenantPermissionInstaller); return ok },
 	} {
 		value, err := app.Make(key)
 		if err != nil || !accepts(value) {
@@ -75,7 +97,10 @@ func TestAuthorizationSeedingRelationsAndBackendLogin(t *testing.T) {
 	if err := app.MakeArtisan().Call("migrate"); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"AccessPermissionSeeder", "AccessRoleSeeder", "AccessUserSeeder", "AccessDatabaseSeeder"} {
+	if err := app.MakeArtisan().Call(accessfixture.InstallModulesCommand(t, app)); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"AccessRoleSeeder", "AccessUserSeeder", "AccessDatabaseSeeder"} {
 		if app.MakeSeeder().GetSeeder(name) == nil {
 			t.Fatalf("native seeder %s is not registered", name)
 		}
@@ -92,29 +117,6 @@ func TestAuthorizationSeedingRelationsAndBackendLogin(t *testing.T) {
 	if err != nil || firstController != secondController {
 		t.Fatalf("controller was not resolved as one shared dependency graph: %v", err)
 	}
-	app.MakeRoute().Get("/_test/shared-gate", func(ctx contractshttp.Context) contractshttp.Response {
-		if facades.Gate(ctx).Allows("access.dashboard.view", nil) {
-			return ctx.Response().Success().String("allowed")
-		}
-		return ctx.Response().String(403, "denied")
-	})
-	app.MakeRoute().Get("/_test/response/{kind}", func(ctx contractshttp.Context) contractshttp.Response {
-		switch ctx.Request().Route("kind") {
-		case "failed":
-			return corehttp.FailedResponse(ctx, 418, "")
-		case "error":
-			return corehttp.ErrorResponse(ctx, errors.New("sensitive-database-details"))
-		default:
-			return corehttp.NoContentResponse(ctx)
-		}
-	})
-	app.MakeRoute().Get("/_test/session-mark", func(ctx contractshttp.Context) contractshttp.Response {
-		ctx.Request().Session().Put("old-private-state", "must-disappear")
-		return ctx.Response().Success().String("ok")
-	})
-	app.MakeRoute().Get("/_test/session-check", func(ctx contractshttp.Context) contractshttp.Response {
-		return ctx.Response().Success().String("%v", ctx.Request().Session().Get("old-private-state", "empty"))
-	})
 	password := "Local-test-password-734!"
 	for key, value := range map[string]any{"AUTH_SEED_EMAIL": "admin@example.test", "AUTH_SEED_PASSWORD": password, "AUTH_SEED_NAME": "Sample administrator"} {
 		previous := config.Get(key)
@@ -151,11 +153,28 @@ func TestAuthorizationSeedingRelationsAndBackendLogin(t *testing.T) {
 	if len(beforeRelations) != 1 || len(beforeRelations[0].Roles) != 1 || beforeRelations[0].Roles[0].Name != "administrator" || beforeRelations[0].Roles[0].ID == 0 || len(beforeRelations[0].Permissions) != 0 {
 		t.Fatal("user seeder did not attach the persisted administrator role")
 	}
-	// Role seeding repairs a partially populated permission catalogue as well as an empty one.
+	// Role seeding grants only persisted rows. It must not repair the catalogue.
 	if _, err := app.MakeOrm().Query().Where("name = ?", "access.users.create").Delete(&entities.Permission{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := (&seeders.RoleSeeder{}).Run(); err != nil {
+		t.Fatal(err)
+	}
+	if exists, err := app.MakeOrm().Query().Model(&entities.Permission{}).Where("name = ?", "access.users.create").Exists(); err != nil || exists {
+		t.Fatalf("role seeder materialized a missing permission: %v, %v", exists, err)
+	}
+	// Catalogue repair belongs to modules:apply, which does not grant it.
+	if err := app.MakeArtisan().Call("modules:apply"); err != nil {
+		t.Fatal(err)
+	}
+	if allowed(t, repositories.NewAuthorization(), beforeRelations[0].ID, "access.users.create") {
+		t.Fatal("catalogue application granted the restored permission")
+	}
+	if err := (&seeders.RoleSeeder{}).Run(); err != nil {
+		t.Fatal(err)
+	}
+	total, err := app.MakeOrm().Query().Model(&entities.Permission{}).Count()
+	if err != nil {
 		t.Fatal(err)
 	}
 	var seededRoles []entities.Role
@@ -170,8 +189,8 @@ func TestAuthorizationSeedingRelationsAndBackendLogin(t *testing.T) {
 			t.Fatalf("missing display name for %s", role.Name)
 		}
 		if role.Name == "administrator" {
-			if len(role.Permissions) != len(accessmodule.Permissions()) {
-				t.Fatal("role seeder did not restore missing permissions and grants")
+			if int64(len(role.Permissions)) != total {
+				t.Fatal("role seeder did not grant every persisted permission")
 			}
 		} else if len(role.Permissions) != 0 {
 			t.Fatalf("tenant role %s received implicit grants", role.Name)
@@ -232,47 +251,43 @@ func TestAuthorizationSeedingRelationsAndBackendLogin(t *testing.T) {
 		if sample.ID == 0 || !facades.Hash().Check(password, sample.Password) || len(sample.Roles) != 0 || len(sample.Permissions) != 0 {
 			t.Fatal("factory password override, persistence or unprivileged defaults failed")
 		}
-		if allowed(t, repositories.NewAuthorization(), sample.ID, "access.dashboard.view") {
+		if allowed(t, repositories.NewAuthorization(), sample.ID, "core.home.view") {
 			t.Fatal("factory granted dashboard access")
 		}
 	}
 	access := repositories.NewAuthorization()
-	definitions := append(accessmodule.Permissions(), corecontracts.PermissionDefinition{
-		Name: "reports.definitions.view", Module: "reports", Description: "View module reports",
-	})
-	// Run the installed native permission seeders independently of db:seed,
-	// then use the persisted catalogue to verify the composed administrator.
-	installed, err := module.Current().Snapshot()
+	// Run the registered production seeders independently of db:seed, then
+	// use the persisted catalogue to verify the composed administrator.
+	registry, err := module.Of(app)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, owner := range installed {
-		for _, seeder := range owner.Seeders {
-			if seeder.Phase == module.CatalogueSeeds {
-				native := app.MakeSeeder().GetSeeder(seeder.Signature)
-				if native == nil {
-					t.Fatalf("%s catalogue seeder %s is missing", owner.Key, seeder.Signature)
-				}
-				if err := native.Run(); err != nil {
-					t.Fatalf("seed %s: %v", owner.Key, err)
-				}
-			}
+	for _, declaration := range coredatabase.Seeders.All(registry) {
+		signature := declaration.Signature()
+		native := app.MakeSeeder().GetSeeder(signature)
+		if native == nil {
+			t.Fatalf("registered production seeder %s is missing", signature)
+		}
+		if err := native.Run(); err != nil {
+			t.Fatalf("seed %s: %v", signature, err)
 		}
 	}
-	permissionSeeder := &seeders.PermissionSeeder{Definitions: definitions}
+	// Reports is an independent test catalogue, not an installed module in
+	// this fixture. Use Core's actual owner-checked persistence boundary.
 	for i := 0; i < 2; i++ {
-		if err := permissionSeeder.Run(); err != nil {
+		if err := authz.SeedPermissions("reports", []coresecurity.Permission{
+			{Name: "reports.definitions.view", Label: "View module reports"},
+		}); err != nil {
 			t.Fatal(err)
 		}
 		if err := (&seeders.RoleSeeder{}).Run(); err != nil {
 			t.Fatal(err)
 		}
 	}
-
-	if err := (&seeders.PermissionSeeder{Definitions: []corecontracts.PermissionDefinition{
-		{Name: "reports.definitions.export", Module: "reports", Description: "Export reports"},
-		{Name: "access.users.view", Module: "another_module", Description: "Conflicting owner"},
-	}}).Run(); err == nil {
+	if err := authz.SeedPermissions("reports", []coresecurity.Permission{
+		{Name: "reports.definitions.export", Label: "Export reports"},
+		{Name: "access.users.view", Label: "Conflicting owner"},
+	}); err == nil {
 		t.Fatal("permission ownership was silently reassigned")
 	}
 	exists, err := app.MakeOrm().Query().Model(&entities.Permission{}).Where("name = ?", "reports.definitions.export").Exists()
@@ -314,7 +329,7 @@ func TestAuthorizationSeedingRelationsAndBackendLogin(t *testing.T) {
 	if admin.PasswordHash != originalHash || admin.Name != "Sample administrator" || admin.Roles[0].DisplayName != "Administrator" {
 		t.Fatal("targeted seeding replaced existing credentials or account name")
 	}
-	if !allowed(t, access, admin.ID, "access.dashboard.view") || !allowed(t, access, admin.ID, "reports.definitions.view") || len(admin.Roles) != 1 || len(admin.EffectivePermissions()) != len(expectedNames) {
+	if !allowed(t, access, admin.ID, "core.home.view") || !allowed(t, access, admin.ID, "reports.definitions.view") || len(admin.Roles) != 1 || len(admin.EffectivePermissions()) != len(expectedNames) {
 		t.Fatalf("inherited/module grants missing: %#v", admin)
 	}
 	for _, permission := range admin.EffectivePermissions() {
@@ -422,7 +437,7 @@ func TestAuthorizationSeedingRelationsAndBackendLogin(t *testing.T) {
 		t.Fatal(err)
 	}
 	accountHTML := string(accountJSON)
-	if account.Component != "access/auth/Account" || !strings.Contains(accountHTML, "reports.definitions.view") || !strings.Contains(accountHTML, "access.dashboard.view") {
+	if account.Component != "access/auth/Account" || !strings.Contains(accountHTML, "reports.definitions.view") || !strings.Contains(accountHTML, "core.home.view") {
 		t.Fatalf("account access summary failed: %s", account.Component)
 	}
 	if strings.Contains(accountHTML, password) || strings.Contains(accountHTML, admin.PasswordHash) {
@@ -431,7 +446,7 @@ func TestAuthorizationSeedingRelationsAndBackendLogin(t *testing.T) {
 
 	// Revocation takes effect immediately; the role name does not bypass it.
 	var permission entities.Permission
-	if err := app.MakeOrm().Query().Where("name = ?", "access.dashboard.view").FirstOrFail(&permission); err != nil {
+	if err := app.MakeOrm().Query().Where("name = ?", "core.home.view").FirstOrFail(&permission); err != nil {
 		t.Fatal(err)
 	}
 	var role entities.Role
@@ -451,6 +466,20 @@ func TestAuthorizationSeedingRelationsAndBackendLogin(t *testing.T) {
 	if sharedDenied.StatusCode != 403 {
 		t.Fatal("Gate kept a revoked permission")
 	}
+	// The previous Access grant is still held; it must not advertise or
+	// redirect to Home after Core's actual Home right is revoked.
+	withoutHome := inertiatest.Visit(t, inertiatest.DoerFunc(func(req *http.Request) (*http.Response, error) {
+		req.AddCookie(cookie)
+		return app.MakeRoute().Test(req)
+	}), "/account", "example.com")
+	if _, hasHomeURL := withoutHome.Props["dashboard_url"]; withoutHome.Props["can_view_dashboard"] != false || hasHomeURL {
+		t.Fatal("account advertised Home without its Core grant")
+	}
+	revisitLogin := request("GET", "/login", "", cookie, "")
+	body(revisitLogin)
+	if revisitLogin.StatusCode != http.StatusFound || revisitLogin.Header.Get("Location") != "/account" {
+		t.Fatal("old Access permission redirected to Home without its Core grant")
+	}
 	// A direct permission_user grant independently restores access.
 	var user entities.User
 	if err := app.MakeOrm().Query().Where("id = ?", admin.ID).FirstOrFail(&user); err != nil {
@@ -460,7 +489,7 @@ func TestAuthorizationSeedingRelationsAndBackendLogin(t *testing.T) {
 		t.Fatal(err)
 	}
 	direct, err := users.FindByID(context.Background(), admin.ID)
-	if err != nil || !allowed(t, access, direct.ID, "access.dashboard.view") {
+	if err != nil || !allowed(t, access, direct.ID, "core.home.view") {
 		t.Fatalf("direct grant missing: %v", err)
 	}
 	restored := request("GET", "/dashboard", "", cookie, "")
@@ -469,7 +498,7 @@ func TestAuthorizationSeedingRelationsAndBackendLogin(t *testing.T) {
 		t.Fatalf("direct grant backend=%d", restored.StatusCode)
 	}
 	var directPermissions []entities.Permission
-	if err := app.MakeOrm().Query().With("Users").Where("name = ?", "access.dashboard.view").Get(&directPermissions); err != nil {
+	if err := app.MakeOrm().Query().With("Users").Where("name = ?", "core.home.view").Get(&directPermissions); err != nil {
 		t.Fatal(err)
 	}
 	if len(directPermissions) != 1 || len(directPermissions[0].Users) != 1 {
@@ -480,7 +509,7 @@ func TestAuthorizationSeedingRelationsAndBackendLogin(t *testing.T) {
 	body(registerPage)
 	token = registerPage.Header.Get("X-Csrf-Token")
 	// Registration cannot smuggle roles or permissions into a privileged account.
-	register := request("POST", "/register", url.Values{"name": {"Regular user"}, "email": {"regular@example.test"}, "password": {password}, "password_confirmation": {password}, "roles": {"administrator"}, "permissions": {"access.dashboard.view"}}.Encode(), cookie, token)
+	register := request("POST", "/register", url.Values{"name": {"Regular user"}, "email": {"regular@example.test"}, "password": {password}, "password_confirmation": {password}, "roles": {"administrator"}, "permissions": {"core.home.view"}}.Encode(), cookie, token)
 	for _, renewed := range register.Cookies() {
 		if renewed.Name == cookie.Name && renewed.Value != "" {
 			cookie = renewed
@@ -509,7 +538,7 @@ func TestAuthorizationSeedingRelationsAndBackendLogin(t *testing.T) {
 		t.Fatalf("regular login = %d %q", regularLogin.StatusCode, regularLogin.Header.Get("Location"))
 	}
 	regular, err := users.FindByEmail(context.Background(), "regular@example.test")
-	if err != nil || allowed(t, access, regular.ID, "access.dashboard.view") || len(regular.Roles) != 0 {
+	if err != nil || allowed(t, access, regular.ID, "core.home.view") || len(regular.Roles) != 0 {
 		t.Fatalf("registration escalated access: %v", err)
 	}
 	ordinary := request("GET", "/dashboard", "", cookie, "")

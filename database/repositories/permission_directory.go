@@ -2,6 +2,7 @@ package repositories
 
 import (
 	"context"
+	coresecurity "github.com/gorazana/core/contracts/security"
 
 	corecontracts "github.com/gorazana/core/contracts"
 	"github.com/gorazana/defender/database/entities"
@@ -13,7 +14,7 @@ type PermissionDirectory struct{}
 
 var _ corecontracts.PermissionDirectory = PermissionDirectory{}
 
-func (PermissionDirectory) Installed(ctx context.Context) ([]corecontracts.PermissionDefinition, error) {
+func (PermissionDirectory) Installed(ctx context.Context) ([]coresecurity.Permission, error) {
 	_, _, _, checker, err := NewMemberRepositories(ctx)
 	if err != nil {
 		return nil, err
@@ -22,9 +23,9 @@ func (PermissionDirectory) Installed(ctx context.Context) ([]corecontracts.Permi
 	if err := checker.db.Model(&entities.MemberPermission{}).Order("name").Find(&rows); err != nil {
 		return nil, err
 	}
-	out := make([]corecontracts.PermissionDefinition, 0, len(rows))
+	out := make([]coresecurity.Permission, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, corecontracts.PermissionDefinition{Name: row.Name, Module: row.Module, Description: row.Description})
+		out = append(out, coresecurity.Permission{Name: row.Name, Label: row.Description})
 	}
 	return out, nil
 }
