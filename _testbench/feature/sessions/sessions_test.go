@@ -184,6 +184,16 @@ func TestSessionsAndInvitations(t *testing.T) {
 	if _, _, err := accounts.ProvisionOwner(scoped, corecontracts.TenantOwnerInput{Name: "Owner", Email: "owner@example.test", Password: password}); err != nil {
 		t.Fatal(err)
 	}
+	// Complete the explicit owner-onboarding flow: ProvisionOwner grants
+	// Access's catalogue; the installer adds all registered tenant rights,
+	// including Core Home, while the same tenant operation lock is held.
+	installer, err := facades.Resolve[corecontracts.TenantPermissionInstaller](corecontracts.TenantPermissionsBinding)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := installer.InstallRegistered(scoped, true); err != nil {
+		t.Fatal(err)
+	}
 	release()
 	owner := browser("northwind.example.test")
 	owner.Login("owner@example.test", password)
