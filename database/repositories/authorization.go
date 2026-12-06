@@ -2,13 +2,11 @@ package repositories
 
 import (
 	"context"
-	"slices"
 
 	"github.com/gorazana/core/authz/permissionset"
-	corecontracts "github.com/gorazana/core/contracts"
-	coredatabase "github.com/gorazana/core/database"
 	"github.com/gorazana/core/facades"
 	"github.com/gorazana/core/kernel/scope"
+	"github.com/gorazana/defender/contracts"
 	"github.com/gorazana/defender/database/entities"
 )
 
@@ -16,34 +14,8 @@ type Authorization struct{}
 
 func NewAuthorization() *Authorization { return &Authorization{} }
 
-var _ corecontracts.PermissionChecker = (*Authorization)(nil)
-var _ corecontracts.PermissionBatch = (*Authorization)(nil)
-var _ corecontracts.TenantTransactionPermissionChecker = (*Authorization)(nil)
-
-func (*Authorization) AllowsInTenantTransaction(ctx context.Context, transaction corecontracts.TenantTransaction, userID uint, permissions ...string) (bool, error) {
-	tx, ok := transaction.(coredatabase.TenantDB)
-	tenant := scope.From(ctx).Tenant
-	if !ok || tenant == 0 || scope.TenantID(tx.TenantID) != tenant {
-		return false, coredatabase.ErrScopeChanged
-	}
-	if scope.From(tx.Context()).Tenant != tenant {
-		return false, coredatabase.ErrScopeChanged
-	}
-	if corecontracts.IdentityKindOf(userID) != corecontracts.IdentityHuman || len(permissions) == 0 {
-		return false, nil
-	}
-	checker := &MemberAuthorization{&memberDatabase{db: tx}}
-	grants, err := checker.Permissions(ctx, userID)
-	if err != nil {
-		return false, err
-	}
-	for _, permission := range permissions {
-		if !slices.Contains(grants, permission) {
-			return false, nil
-		}
-	}
-	return true, nil
-}
+var _ contracts.AccountPermissions = (*Authorization)(nil)
+var _ contracts.AccountPermissionBatch = (*Authorization)(nil)
 
 // Allows answers from the request's or job attempt's permission set when
 // one is installed (PERF-F4): one Permissions lookup per actor and realm until

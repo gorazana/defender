@@ -37,7 +37,7 @@ type MemberAccounts struct {
 	// Allows checks a permission of an account (the core PermissionChecker).
 	Allows func(ctx context.Context, userID uint, permission string) (bool, error)
 	// Links is nil when no module links accounts to people.
-	Links corecontracts.AccountPersonLinks
+	Links contracts.AccountPersonLinks
 	// Audit records an Access event; nil records nothing.
 	Audit func(ctx context.Context, event corecontracts.AuditEvent)
 	// Ready reports whether invitation emails can be delivered (a mailer
@@ -47,30 +47,30 @@ type MemberAccounts struct {
 	Locales func(ctx context.Context) []string
 }
 
-var _ corecontracts.MemberAccounts = (*MemberAccounts)(nil)
+var _ contracts.MemberAccounts = (*MemberAccounts)(nil)
 
 type memberRequest struct {
 	email, name, locale, roles string
 	roleKeys                   []string
 }
 
-func cleanInvite(in corecontracts.MemberInvite) (memberRequest, error) {
+func cleanInvite(in contracts.MemberInvite) (memberRequest, error) {
 	email := normalizeEmail(in.Email)
 	if email == "" || len(email) > 254 {
-		return memberRequest{}, corecontracts.ErrMemberInviteInvalid
+		return memberRequest{}, contracts.ErrMemberInviteInvalid
 	}
 	if parsed, err := mail.ParseAddress(email); err != nil || parsed.Address != email {
-		return memberRequest{}, corecontracts.ErrMemberInviteInvalid
+		return memberRequest{}, contracts.ErrMemberInviteInvalid
 	}
 	name := coredomain.CleanName(in.Name)
 	if name == "" || utf8.RuneCountInString(name) > 200 {
-		return memberRequest{}, corecontracts.ErrMemberInviteInvalid
+		return memberRequest{}, contracts.ErrMemberInviteInvalid
 	}
 	locale := strings.ToLower(strings.TrimSpace(in.Locale))
 	if len(locale) > 20 {
-		return memberRequest{}, corecontracts.ErrMemberInviteInvalid
+		return memberRequest{}, contracts.ErrMemberInviteInvalid
 	}
-	keys := corecontracts.ParseRoleKeys(strings.Join(in.RoleKeys, ","))
+	keys := contracts.ParseRoleKeys(strings.Join(in.RoleKeys, ","))
 	return memberRequest{email: email, name: name, locale: locale, roles: strings.Join(keys, ","), roleKeys: keys}, nil
 }
 
@@ -78,21 +78,21 @@ func (r memberRequest) same(record contracts.PersonAccount) bool {
 	return r.email == record.Email && r.name == record.Name && r.locale == record.Locale && r.roles == record.RoleKeys
 }
 
-// InviteMember implements corecontracts.MemberAccounts.
-func (m *MemberAccounts) InviteMember(ctx context.Context, in corecontracts.MemberInvite) (corecontracts.MemberInvitation, error) {
-	none := corecontracts.MemberInvitation{}
+// InviteMember implements contracts.MemberAccounts.
+func (m *MemberAccounts) InviteMember(ctx context.Context, in contracts.MemberInvite) (contracts.MemberInvitation, error) {
+	none := contracts.MemberInvitation{}
 	if scope.From(ctx).Tenant == 0 {
-		return none, corecontracts.ErrMemberInviteForbidden
+		return none, contracts.ErrMemberInviteForbidden
 	}
 	if in.Actor == 0 || m.Allows == nil {
-		return none, corecontracts.ErrMemberInviteForbidden
+		return none, contracts.ErrMemberInviteForbidden
 	}
-	allowed, err := m.Allows(ctx, in.Actor, corecontracts.MemberAccountsPermission)
+	allowed, err := m.Allows(ctx, in.Actor, contracts.MemberAccountsPermission)
 	if err != nil {
 		return none, err
 	}
 	if !allowed {
-		return none, corecontracts.ErrMemberInviteForbidden
+		return none, contracts.ErrMemberInviteForbidden
 	}
 	req, err := cleanInvite(in)
 	if err != nil {
@@ -100,13 +100,13 @@ func (m *MemberAccounts) InviteMember(ctx context.Context, in corecontracts.Memb
 	}
 	if req.locale != "" && m.Locales != nil {
 		if locales := m.Locales(ctx); len(locales) > 0 && !slices.Contains(locales, req.locale) {
-			return none, corecontracts.ErrMemberInviteInvalid
+			return none, contracts.ErrMemberInviteInvalid
 		}
 	}
 	person := strings.TrimSpace(in.PersonID)
 	if person != "" {
 		if m.Links == nil {
-			return none, corecontracts.ErrMemberLinksUnavailable
+			return none, contracts.ErrMemberLinksUnavailable
 		}
 		record, found, err := m.Records.Find(ctx, person)
 		if err != nil {
@@ -114,7 +114,7 @@ func (m *MemberAccounts) InviteMember(ctx context.Context, in corecontracts.Memb
 		}
 		if found {
 			if !req.same(record) {
-				return none, corecontracts.ErrMemberInviteConflict
+				return none, contracts.ErrMemberInviteConflict
 			}
 			current, err := m.Users.Get(ctx, record.UserID)
 			switch {
@@ -122,13 +122,13 @@ func (m *MemberAccounts) InviteMember(ctx context.Context, in corecontracts.Memb
 				// The same request again: only for an account the actor may
 				// still manage and that still has the recorded email.
 				if _, merr := m.Manage.Manageable(ctx, in.Actor, record.UserID); merr != nil || current.Email != record.Email {
-					return none, corecontracts.ErrMemberInviteConflict
+					return none, contracts.ErrMemberInviteConflict
 				}
 				// Repair the link, send nothing.
-				if err := m.Links.LinkAccount(ctx, corecontracts.AccountPersonLink{PersonID: person, AccountID: record.UserID, Actor: in.Actor}); err != nil {
+				if err := m.Links.LinkAccount(ctx, contracts.AccountPersonLink{PersonID: person, AccountID: record.UserID, Actor: in.Actor}); err != nil {
 					return none, err
 				}
-				return corecontracts.MemberInvitation{AccountID: record.UserID}, nil
+				return contracts.MemberInvitation{AccountID: record.UserID}, nil
 			case !errors.Is(err, contracts.ErrUserNotFound):
 				return none, err
 			}
@@ -142,11 +142,11 @@ func (m *MemberAccounts) InviteMember(ctx context.Context, in corecontracts.Memb
 			return none, err
 		}
 		if linked != 0 {
-			return none, corecontracts.ErrMemberPersonLinked
+			return none, contracts.ErrMemberPersonLinked
 		}
 	}
 	if existing, err := m.Users.FindByEmail(ctx, req.email); err == nil && existing != nil {
-		return none, &corecontracts.MemberEmailTakenError{Email: req.email, AccountID: existing.ID}
+		return none, &contracts.MemberEmailTakenError{Email: req.email, AccountID: existing.ID}
 	} else if err != nil && !errors.Is(err, contracts.ErrUserNotFound) {
 		return none, err
 	}
@@ -157,15 +157,15 @@ func (m *MemberAccounts) InviteMember(ctx context.Context, in corecontracts.Memb
 	user, _, err := m.Manage.Create(ctx, in.Actor, UserInput{Name: req.name, Email: req.email, Invite: true, RoleIDs: roleIDs})
 	switch {
 	case errors.Is(err, ErrPrivilegeEscalation):
-		return none, corecontracts.ErrMemberInviteForbidden
+		return none, contracts.ErrMemberInviteForbidden
 	case errors.Is(err, ErrInvalidAccess):
-		return none, corecontracts.ErrMemberInviteInvalid
+		return none, contracts.ErrMemberInviteInvalid
 	case errors.Is(err, ErrEmailAlreadyRegistered):
 		existing, ferr := m.Users.FindByEmail(ctx, req.email)
 		if ferr != nil {
-			return none, corecontracts.ErrMemberEmailTaken
+			return none, contracts.ErrMemberEmailTaken
 		}
-		return none, &corecontracts.MemberEmailTakenError{Email: req.email, AccountID: existing.ID}
+		return none, &contracts.MemberEmailTakenError{Email: req.email, AccountID: existing.ID}
 	case err != nil:
 		return none, err
 	}
@@ -176,7 +176,7 @@ func (m *MemberAccounts) InviteMember(ctx context.Context, in corecontracts.Memb
 			_ = m.Users.Delete(ctx, user.ID)
 			return none, err
 		}
-		if err := m.Links.LinkAccount(ctx, corecontracts.AccountPersonLink{PersonID: person, AccountID: user.ID, Actor: in.Actor}); err != nil {
+		if err := m.Links.LinkAccount(ctx, contracts.AccountPersonLink{PersonID: person, AccountID: user.ID, Actor: in.Actor}); err != nil {
 			// The person was linked elsewhere meanwhile: undo the account
 			// and its record, so nothing is left half done.
 			_ = m.Records.Delete(ctx, person)
@@ -188,7 +188,7 @@ func (m *MemberAccounts) InviteMember(ctx context.Context, in corecontracts.Memb
 	// The account and its link stay whatever happens to the email: it can
 	// be resent from the users page. "invited" is audited only when the
 	// email was handed to a configured delivery.
-	result := corecontracts.MemberInvitation{AccountID: user.ID}
+	result := contracts.MemberInvitation{AccountID: user.ID}
 	if m.Ready != nil && !m.Ready(ctx) {
 		return result, nil
 	}
@@ -206,14 +206,14 @@ func (m *MemberAccounts) InviteMember(ctx context.Context, in corecontracts.Memb
 	return result, nil
 }
 
-// CanManageAccount implements corecontracts.MemberAccounts: the actor holds
+// CanManageAccount implements contracts.MemberAccounts: the actor holds
 // MemberAccountLinkPermission, the account is inside the actor's authority
 // and it is not the actor's own.
 func (m *MemberAccounts) CanManageAccount(ctx context.Context, actor, accountID uint) (bool, error) {
 	if scope.From(ctx).Tenant == 0 || actor == 0 || accountID == 0 || actor == accountID || m.Allows == nil {
 		return false, nil
 	}
-	allowed, err := m.Allows(ctx, actor, corecontracts.MemberAccountLinkPermission)
+	allowed, err := m.Allows(ctx, actor, contracts.MemberAccountLinkPermission)
 	if err != nil || !allowed {
 		return false, err
 	}
@@ -243,7 +243,7 @@ func (m *MemberAccounts) roleIDs(ctx context.Context, keys []string) ([]uint, er
 	for _, key := range keys {
 		id, ok := byName[key]
 		if !ok {
-			return nil, corecontracts.ErrMemberInviteInvalid
+			return nil, contracts.ErrMemberInviteInvalid
 		}
 		ids = append(ids, id)
 	}
@@ -258,53 +258,53 @@ func (m *MemberAccounts) audit(ctx context.Context, action string, user *domain.
 		SubjectKind: "user", SubjectID: strconv.FormatUint(uint64(user.ID), 10), SubjectLabel: user.Name, Changes: changes, Metadata: metadata})
 }
 
-func memberAccount(u *domain.User) corecontracts.MemberAccount {
+func memberAccount(u *domain.User) contracts.MemberAccount {
 	status := u.Status
 	if status == "" {
 		status = domain.StatusActive
 	}
-	return corecontracts.MemberAccount{ID: u.ID, Name: u.Name, Email: u.Email, Status: status}
+	return contracts.MemberAccount{ID: u.ID, Name: u.Name, Email: u.Email, Status: status}
 }
 
-// AccountOf implements corecontracts.MemberAccounts.
-func (m *MemberAccounts) AccountOf(ctx context.Context, id uint) (corecontracts.MemberAccount, bool, error) {
+// AccountOf implements contracts.MemberAccounts.
+func (m *MemberAccounts) AccountOf(ctx context.Context, id uint) (contracts.MemberAccount, bool, error) {
 	if id == 0 {
-		return corecontracts.MemberAccount{}, false, nil
+		return contracts.MemberAccount{}, false, nil
 	}
 	u, err := m.Users.Get(ctx, id)
 	if errors.Is(err, contracts.ErrUserNotFound) {
-		return corecontracts.MemberAccount{}, false, nil
+		return contracts.MemberAccount{}, false, nil
 	}
 	if err != nil {
-		return corecontracts.MemberAccount{}, false, err
+		return contracts.MemberAccount{}, false, err
 	}
 	return memberAccount(u), true, nil
 }
 
-// AccountByEmail implements corecontracts.MemberAccounts.
-func (m *MemberAccounts) AccountByEmail(ctx context.Context, email string) (corecontracts.MemberAccount, bool, error) {
+// AccountByEmail implements contracts.MemberAccounts.
+func (m *MemberAccounts) AccountByEmail(ctx context.Context, email string) (contracts.MemberAccount, bool, error) {
 	email = normalizeEmail(email)
 	if email == "" {
-		return corecontracts.MemberAccount{}, false, nil
+		return contracts.MemberAccount{}, false, nil
 	}
 	u, err := m.Users.FindByEmail(ctx, email)
 	if errors.Is(err, contracts.ErrUserNotFound) {
-		return corecontracts.MemberAccount{}, false, nil
+		return contracts.MemberAccount{}, false, nil
 	}
 	if err != nil {
-		return corecontracts.MemberAccount{}, false, err
+		return contracts.MemberAccount{}, false, err
 	}
 	return memberAccount(u), true, nil
 }
 
-// GrantableRoles implements corecontracts.MemberAccounts: the roles actor
+// GrantableRoles implements contracts.MemberAccounts: the roles actor
 // may give, by the administration rules.
-func (m *MemberAccounts) GrantableRoles(ctx context.Context, actor uint) ([]corecontracts.MemberRole, error) {
+func (m *MemberAccounts) GrantableRoles(ctx context.Context, actor uint) ([]contracts.MemberRole, error) {
 	g, err := m.Manage.Grantable(ctx, actor)
 	if err != nil {
 		return nil, err
 	}
-	out := []corecontracts.MemberRole{}
+	out := []contracts.MemberRole{}
 	for _, r := range g.Roles {
 		if !r.Allowed {
 			continue
@@ -313,7 +313,7 @@ func (m *MemberAccounts) GrantableRoles(ctx context.Context, actor uint) ([]core
 		if label == "" {
 			label = r.Name
 		}
-		out = append(out, corecontracts.MemberRole{Key: r.Name, Label: label, Description: r.Description})
+		out = append(out, contracts.MemberRole{Key: r.Name, Label: label, Description: r.Description})
 	}
 	return out, nil
 }

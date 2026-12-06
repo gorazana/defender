@@ -2,6 +2,7 @@ package repositories
 
 import (
 	"context"
+
 	contractsorm "github.com/goravel/framework/contracts/database/orm"
 	"github.com/gorazana/defender/contracts"
 	"github.com/gorazana/defender/database/entities"

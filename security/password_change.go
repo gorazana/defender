@@ -2,7 +2,6 @@ package security
 
 import (
 	contractshttp "github.com/goravel/framework/contracts/http"
-	corecontracts "github.com/gorazana/core/contracts"
 	corehttp "github.com/gorazana/core/http"
 	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/defender/contracts"
@@ -23,7 +22,7 @@ func PasswordChangeRequired(ctx contractshttp.Context) (bool, error) {
 		return false, nil
 	}
 	id, err := (&Sessions{}).UserID(ctx)
-	if err != nil || corecontracts.IdentityKindOf(id) != corecontracts.IdentityHuman {
+	if err != nil || supportIdentity(ctx, id) {
 		return false, nil
 	}
 	var users contracts.UserDirectory = repositories.NewUsers()

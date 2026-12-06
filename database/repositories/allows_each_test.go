@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/gorazana/core/authz/permissionset"
-	corecontracts "github.com/gorazana/core/contracts"
 	"github.com/gorazana/defender/contracts"
 	"github.com/gorazana/defender/domain"
 )
@@ -188,5 +187,5 @@ func TestAuthorizationAllowsEachUsesCachedSets(t *testing.T) {
 	if err != nil || !other[1] || !other[4] {
 		t.Fatalf("tenant 2 = %v %v", other, err)
 	}
-	var _ corecontracts.PermissionBatch = checker
+	var _ contracts.AccountPermissionBatch = checker
 }

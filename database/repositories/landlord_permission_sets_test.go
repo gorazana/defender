@@ -352,8 +352,7 @@ var grantWriters = []string{
 	"MemberRoles.Create", "MemberRoles.Update", "MemberRoles.Delete",
 	"Users.Create", "Users.CreateWithAccess", "Users.UpdateWithAccess", "Users.UpdatePassword", "Users.Delete", "Users.SetStatus", "Users.AddRole",
 	"MemberUsers.Create", "MemberUsers.CreateWithAccess", "MemberUsers.UpdateWithAccess", "MemberUsers.UpdatePassword", "MemberUsers.Delete", "MemberUsers.SetStatus", "MemberUsers.AddRole",
-	"ProvisionTenantOwner", "ResetTenantOwnerPassword",
-	"InstallMemberPermissions", "InstallRegisteredPermissions", "ImportMemberAccounts", "PruneMemberPermissions",
+	"CreateInvited", "Catalogue.Sync", "Catalogue.Prune", "ImportMemberAccounts",
 	"ExternalIdentities.Resolve", "ExternalIdentities.Erase",
 	"PersonalData.Erase",
 }
@@ -363,7 +362,7 @@ var grantWriters = []string{
 // must be listed here or defer grantsChanged.
 var grantNeutral = []string{
 	"Count", "FindByIDs", "Get", "List", "Members", "NameTaken", "Credential", "EmailExists", "EmailTaken",
-	"FindByEmail", "FindByID", "GetMany", "LandlordAccountsByID", "PasswordChangeRequired", "Recent", "Search",
+	"FindByEmail", "FindByID", "GetMany", "PasswordChangeRequired", "Recent", "Search",
 	// Sign-in time and a same-password rehash change no grant, status or existence.
 	"RecordSignIn", "RehashPassword",
 }

@@ -2,11 +2,12 @@ package controllers
 
 import (
 	"errors"
-	corecontracts "github.com/gorazana/core/contracts"
 	"net/url"
 	"strconv"
 	"strings"
 	"time"
+
+	corecontracts "github.com/gorazana/core/contracts"
 
 	contractshttp "github.com/goravel/framework/contracts/http"
 
@@ -83,7 +84,7 @@ func accountRegisterFields(ctx contractshttp.Context, actorID uint, users []doma
 	if scope.From(ctx).Tenant == 0 {
 		return nil, out
 	}
-	links, err := facades.Resolve[corecontracts.AccountPersonLinks](corecontracts.AccountPersonLinksBinding)
+	links, err := facades.Resolve[contracts.AccountPersonLinks](contracts.AccountPersonLinksBinding)
 	if err != nil || links == nil {
 		return nil, out
 	}
@@ -171,7 +172,7 @@ func (c *AdminController) registerUsers(ctx contractshttp.Context, query contrac
 // userList loads the directory page behind every Users page, including drawers.
 func (c *AdminController) userList(ctx contractshttp.Context) (contracts.UserPage, listView, []contracts.RoleSummary, error) {
 	query, view := readUserQuery(ctx)
-	actorID, err := corehttp.UserID(ctx)
+	actorID, err := signedIn(ctx)
 	if err != nil {
 		return contracts.UserPage{}, view, nil, err
 	}
@@ -943,7 +944,7 @@ func (c *AdminController) ExportUsers(ctx contractshttp.Context) contractshttp.R
 		return denied
 	}
 	query, _ := readUserQuery(ctx)
-	actorID, err := corehttp.UserID(ctx)
+	actorID, err := signedIn(ctx)
 	if err != nil {
 		return corehttp.UnauthorizedResponse(ctx)
 	}

@@ -137,7 +137,7 @@ func (a *searchRoleApp) Make(key any) (any, error) {
 func bindSearch(t *testing.T, app contractsfoundation.Application) *module.Registry {
 	t.Helper()
 	core := module.New([]byte(`{"schema":2,"key":"core","package":"` + manifest.CorePackage + `","version":"` + module.CoreVersion + `","core":"^` + module.CoreVersion + `","title":"Core","summary":"Search fixture"}`))
-	access := module.New([]byte(`{"schema":2,"key":"access","package":"github.com/gorazana/defender","version":"0.5.0","core":"^` + module.CoreVersion + `","title":"Access","summary":"Search fixture"}`))
+	access := module.New([]byte(`{"schema":2,"key":"access","package":"github.com/gorazana/defender","version":"0.6.0","core":"^` + module.CoreVersion + `","title":"Access","summary":"Search fixture"}`))
 	registry := module.NewRegistry(core, access)
 	module.Bind(app, registry)
 	registry.Providers(app.MakeConfig())
@@ -192,7 +192,9 @@ func TestUsersSearchRoleLabelsTranslateOnlyTrustedDefaults(t *testing.T) {
 	}
 	app := &searchRoleApp{Application: fakes.App(t), orm: searchRoleORM{db: db}, translator: translations, platform: &searchPlatformDirectory{}}
 	gate := frameworkaccess.NewGate(t.Context())
-	gate.Define("access.users.view", func(context.Context, map[string]any) contractsaccess.Response { return frameworkaccess.NewAllowResponse() })
+	gate.Define("access.users.view", func(context.Context, map[string]any) contractsaccess.Response {
+		return frameworkaccess.NewAllowResponse()
+	})
 	app.Instance(binding.Gate, gate)
 	registry := bindSearch(t, app)
 	previous := foundation.App
@@ -286,7 +288,7 @@ func TestUsersSearchDeclaresItsAccountKinds(t *testing.T) {
 func TestUsersSearchProjectsOrderedNonemptyValues(t *testing.T) {
 	for _, tc := range []struct {
 		name, email, status, want string
-		roles                    []domain.Role
+		roles                     []domain.Role
 	}{
 		{name: "active", email: "reader@example.test", status: domain.StatusActive, want: "reader@example.test · access.status_active"},
 		{name: "inactive without email", status: domain.StatusInactive, want: "access.inactive"},
@@ -438,7 +440,9 @@ func TestAccountSubjectBatchesStableIDsAndOmitsMissingRows(t *testing.T) {
 	directory := &searchPlatformDirectory{user: domain.User{Base: coredomain.Base{ID: 11}, Name: "Synthetic account"}}
 	app.Instance(contracts.UserDirectoryBinding, directory)
 	gate := frameworkaccess.NewGate(t.Context())
-	gate.Define("access.users.view", func(context.Context, map[string]any) contractsaccess.Response { return frameworkaccess.NewAllowResponse() })
+	gate.Define("access.users.view", func(context.Context, map[string]any) contractsaccess.Response {
+		return frameworkaccess.NewAllowResponse()
+	})
 	app.Instance(binding.Gate, gate)
 	bindSearch(t, app)
 	registry, err := subjects.Of(app)

@@ -2,6 +2,7 @@ package providers
 
 import (
 	corecontracts "github.com/gorazana/core/contracts"
+	coresecurity "github.com/gorazana/core/contracts/security"
 	"github.com/gorazana/core/module"
 
 	"github.com/goravel/framework/contracts/binding"
@@ -20,7 +21,7 @@ func (*AccessReadSourcesProvider) Integrates() []string {
 
 func (*AccessReadSourcesProvider) Relationship() binding.Relationship {
 	return binding.Relationship{
-		Dependencies: []string{corecontracts.ReadSourceRegistryBinding, corecontracts.PermissionCheckerBinding},
+		Dependencies: []string{corecontracts.ReadSourceRegistryBinding, coresecurity.PermissionsBinding},
 	}
 }
 

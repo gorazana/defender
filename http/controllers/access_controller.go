@@ -2,8 +2,10 @@ package controllers
 
 import (
 	"errors"
-	corecontracts "github.com/gorazana/core/contracts"
 	"time"
+
+	corecontracts "github.com/gorazana/core/contracts"
+	"github.com/gorazana/core/kernel/scope"
 
 	contractshttp "github.com/goravel/framework/contracts/http"
 
@@ -40,12 +42,12 @@ func (c *Controller) LoginPage(ctx contractshttp.Context) contractshttp.Response
 	// "/login" take them to the home of their own realm (the organisation's
 	// workspace on its host, the platform's on the central host).
 	if !corehttp.WantsJSON(ctx) {
-		if id, err := corehttp.UserID(ctx); err == nil && id != 0 {
+		if id, err := signedIn(ctx); err == nil && id != 0 {
 			return ctx.Response().Redirect(contractshttp.StatusFound, loginDestination(ctx))
 		}
 	}
-	var options []corecontracts.SignInOption
-	if service, e := facades.Resolve[corecontracts.SignInOptions](corecontracts.SignInOptionsBinding); e == nil {
+	var options []contracts.SignInOption
+	if service, e := facades.Resolve[contracts.SignInOptions](contracts.SignInOptionsBinding); e == nil {
 		options, _ = service.Options(ctx.Context())
 	}
 
@@ -175,7 +177,7 @@ func (c *Controller) CurrentUser(ctx contractshttp.Context) contractshttp.Respon
 		}
 	}
 	accountAPILinks(ctx, &pageProps.Security)
-	if !corecontracts.IsSupportIdentity(user.ID) && !corecontracts.IsAPIIdentity(user.ID) {
+	if kind := scope.From(ctx).Actor.Kind; kind != scope.Support && kind != scope.Service {
 		pageProps.AvatarUploadURL = "/account/avatar"
 		if user.AvatarVersion != "" {
 			route, err := registry.NamedRoute("access.account_avatar.show")

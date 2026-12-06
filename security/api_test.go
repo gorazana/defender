@@ -4,6 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
 	authcontract "github.com/goravel/framework/contracts/auth"
 	"github.com/goravel/framework/contracts/binding"
 	configcontract "github.com/goravel/framework/contracts/config"
@@ -14,17 +18,12 @@ import (
 	corecontracts "github.com/gorazana/core/contracts"
 	corehttp "github.com/gorazana/core/http"
 	"github.com/gorazana/core/http/pipeline"
-	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/core/module"
 	"github.com/gorazana/core/module/manifest"
 	"github.com/gorazana/core/testing/fakes"
 	"github.com/gorazana/defender/contracts"
 	"github.com/gorazana/defender/domain"
 	"github.com/gorazana/defender/security"
-	"net/http"
-	"net/http/httptest"
-	"strconv"
-	"testing"
 )
 
 type apiTestConfig struct{ configcontract.Config }
@@ -116,7 +115,7 @@ func (c *apiTestCredentials) Allows(ctx context.Context, _ string, id uint, _ st
 }
 func bearerFixture(t *testing.T) (*bearerContext, *apiTestCredentials) {
 	t.Helper()
-	credentials := &apiTestCredentials{actor: corecontracts.APIActor{ID: corecontracts.APIIdentityBase + 1, OwnerID: 7, Name: "Integration", Prefix: "public"}}
+	credentials := &apiTestCredentials{actor: corecontracts.APIActor{ID: apiIdentity, OwnerID: 7, Name: "Integration", Prefix: "public"}}
 	app := apiTestApp{Application: fakes.App(t), credentials: credentials}
 	core := module.New([]byte(fmt.Sprintf(`{"schema":2,"key":"core","package":%q,"version":%q,"core":%q,"title":"Core","summary":"Bearer admission fixture"}`, manifest.CorePackage, module.CoreVersion, "^"+module.CoreVersion)))
 	owner := module.New([]byte(fmt.Sprintf(`{"schema":2,"key":"access","package":"example.test/fixture","version":"0.0.0","core":%q,"title":"Fixture","summary":"Bearer admission fixture"}`, "^"+module.CoreVersion)))
@@ -193,7 +192,7 @@ func TestBearerIdentityUsesCurrentIdentityAndNeverFallsBackAfterRevocation(t *te
 
 func TestBearerPermissionsRemainAttenuatedBeforeHumanOrSupportFallback(t *testing.T) {
 	ctx, c := bearerFixture(t)
-	checker := security.SupportChecker{}
+	checker := security.AccountChecker{}
 	if allowed, err := checker.Allows(ctx, c.actor.ID, "files.files.view"); err != nil || allowed {
 		t.Fatal(allowed, err)
 	}
@@ -206,44 +205,6 @@ func TestBearerPermissionsRemainAttenuatedBeforeHumanOrSupportFallback(t *testin
 	}
 	if _, handled, _ := corehttp.BearerIdentity(c.ownerCtx); handled {
 		t.Fatal("owner lookup still bears token")
-	}
-}
-
-func TestSyntheticAPIIdentityCannotStartBrowserSession(t *testing.T) {
-	for _, adapter := range []contracts.Session{&security.Sessions{}, &security.MemberSessions{}} {
-		if err := adapter.Login(context.Background(), corecontracts.APIIdentityBase+1); !errors.Is(err, contracts.ErrUserNotFound) {
-			t.Fatal(err)
-		}
-	}
-}
-
-func TestCookieWithLegacySupportIdentityCannotAuthenticateAsService(t *testing.T) {
-	old := foundation.App
-	t.Cleanup(func() { foundation.App = old })
-	raw := strconv.FormatUint(uint64(corecontracts.ServiceIdentityBase), 10)
-	foundation.App = apiTestApp{Application: fakes.App(t), auth: apiCookieAuth{raw: raw}}
-	for _, tenant := range []bool{false, true} {
-		base := context.Background()
-		if tenant {
-			base = scope.WithTenant(base, 1)
-		}
-		ctx := &bearerContext{base: base, request: &apiTestRequest{hasSession: true}}
-		if id, err := (&security.Sessions{}).UserID(ctx); id != 0 || !errors.Is(err, contracts.ErrUserNotFound) {
-			t.Fatal("legacy cookie accepted", tenant, id, err)
-		}
-	}
-}
-
-func TestLandlordLoginRejectsBothSyntheticKindsButKeepsHighHumans(t *testing.T) {
-	for _, id := range []uint{(1 << 62) + 1, (1 << 62) + (1 << 61)} {
-		if err := (&security.Sessions{}).Login(context.Background(), id); !errors.Is(err, contracts.ErrUserNotFound) {
-			t.Fatal(id, err)
-		}
-	}
-	for _, id := range []uint{(1 << 61) + 1, 1 << 62} {
-		if err := (&security.Sessions{}).Login(context.Background(), id); errors.Is(err, contracts.ErrUserNotFound) {
-			t.Fatal("valid human rejected as synthetic", id)
-		}
 	}
 }
 
@@ -268,7 +229,7 @@ func TestAPICatalogueListsCurrentExplicitHumanGrants(t *testing.T) {
 		t.Fatal(grants, err)
 	}
 	user.Status = domain.StatusActive
-	if grants, err := adapter.Available(context.Background(), corecontracts.APIIdentityBase+1); err != nil || len(grants) != 0 {
+	if grants, err := adapter.Available(context.Background(), apiIdentity); err != nil || len(grants) != 0 {
 		t.Fatal(grants, err)
 	}
 	for _, id := range []uint{(1 << 61) + 1, 1 << 62} {
@@ -278,3 +239,6 @@ func TestAPICatalogueListsCurrentExplicitHumanGrants(t *testing.T) {
 		}
 	}
 }
+
+// apiIdentity is a synthetic service-account id of the API module.
+const apiIdentity = uint(1<<62) + uint(1<<61) + 1

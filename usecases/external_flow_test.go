@@ -3,10 +3,11 @@ package usecases_test
 import (
 	"context"
 	"errors"
-	core "github.com/gorazana/core/contracts"
-	"github.com/gorazana/defender/usecases"
 	"testing"
 	"time"
+
+	"github.com/gorazana/defender/contracts"
+	"github.com/gorazana/defender/usecases"
 )
 
 type passwordPolicy struct {
@@ -19,7 +20,7 @@ func (p passwordPolicy) PasswordAllowed(_ context.Context, id uint) error {
 		return p.failure
 	}
 	if id != p.allowed {
-		return core.ErrSSORequired
+		return contracts.ErrSSORequired
 	}
 	return nil
 }

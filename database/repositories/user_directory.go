@@ -2,8 +2,9 @@ package repositories
 
 import (
 	"context"
-	coredatabase "github.com/gorazana/core/database"
 	"time"
+
+	coredatabase "github.com/gorazana/core/database"
 
 	contractsorm "github.com/goravel/framework/contracts/database/orm"
 	frameworkdb "github.com/goravel/framework/database/db"

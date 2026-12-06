@@ -3,8 +3,9 @@ package usecases
 import (
 	"context"
 	"errors"
-	coredomain "github.com/gorazana/core/domain"
 	"strings"
+
+	coredomain "github.com/gorazana/core/domain"
 
 	"github.com/gorazana/defender/contracts"
 	"github.com/gorazana/defender/domain"

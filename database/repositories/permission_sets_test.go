@@ -2,9 +2,10 @@ package repositories
 
 import (
 	"context"
-	coresecurity "github.com/gorazana/core/contracts/security"
 	"slices"
 	"testing"
+
+	coresecurity "github.com/gorazana/core/contracts/security"
 
 	sqlite3 "github.com/ncruces/go-sqlite3"
 	sqlitedriver "github.com/ncruces/go-sqlite3/driver"

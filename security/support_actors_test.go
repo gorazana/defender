@@ -91,26 +91,6 @@ func TestSupportActorsFindWithoutCacheReadsEveryTime(t *testing.T) {
 	}
 }
 
-func TestSupportActorsAPIIdentityNeverReachesInner(t *testing.T) {
-	inner := &batchingActors{}
-	actors := SupportActors{Inner: inner}
-	ctx := permissionset.With(context.Background())
-	api := uint((1 << 62) + (1 << 61))
-	if !corecontracts.IsAPIIdentity(api) {
-		t.Fatal("test ID is not an API identity")
-	}
-	if actor, err := actors.Find(ctx, api); err != nil || actor != nil {
-		t.Fatalf("find = %+v, %v", actor, err)
-	}
-	names, err := actors.Names(ctx, []uint{api, 0})
-	if err != nil || len(names) != 0 {
-		t.Fatalf("names = %v, %v", names, err)
-	}
-	if inner.finds != 0 || inner.batches != 0 {
-		t.Fatalf("inner reached: finds %d, batches %d", inner.finds, inner.batches)
-	}
-}
-
 func TestSupportActorsNamesBatchesHumans(t *testing.T) {
 	inner := &batchingActors{}
 	actors := SupportActors{Inner: inner}
@@ -159,20 +139,17 @@ func (fixedSupport) Banner(context.Context, uint) (*corecontracts.SupportBanner,
 }
 
 // PERF-F5: Names names the request's own support identity after its operator,
-// like Find, never another support identity, and batches only the humans.
+// like Find and batches only the other identities (identity ids carry no
+// kind since ADR-23 R39: an id that is not the session's goes to Inner).
 func TestSupportActorsNamesSupportIdentityLikeFind(t *testing.T) {
-	support := corecontracts.SupportIdentityBase + 5
-	other := corecontracts.SupportIdentityBase + 6
-	if !corecontracts.IsSupportIdentity(support) || !corecontracts.IsSupportIdentity(other) {
-		t.Fatal("test IDs are not support identities")
-	}
+	support := uint(1<<62) + 5
 	previous := foundation.App
 	foundation.App = supportApp{sessions: fixedSupport{actor: corecontracts.SupportActor{IdentityID: support, OperatorLabel: "Operator"}}}
 	t.Cleanup(func() { foundation.App = previous })
 	inner := &batchingActors{}
 	actors := SupportActors{Inner: inner}
 	ctx := scoped(1, permissionset.With(context.Background()))
-	names, err := actors.Names(ctx, []uint{support, other, 3})
+	names, err := actors.Names(ctx, []uint{support, 3})
 	if err != nil || len(names) != 2 {
 		t.Fatalf("names = %v, %v", names, err)
 	}
@@ -180,17 +157,7 @@ func TestSupportActorsNamesSupportIdentityLikeFind(t *testing.T) {
 	if err != nil || actor == nil || names[support] != (corecontracts.WorkspaceActorName{ID: support, Name: actor.Name}) || actor.Name != "Operator" {
 		t.Fatalf("support name = %+v, find %+v %v", names[support], actor, err)
 	}
-	if actor, _ := actors.Find(ctx, other); actor != nil {
-		t.Fatalf("other support identity found: %+v", actor)
-	}
-	if _, ok := names[other]; ok {
-		t.Fatal("another support identity named")
-	}
 	if inner.batches != 1 || len(inner.got) != 1 || inner.got[0] != 3 {
 		t.Fatalf("inner batches = %d, ids = %v", inner.batches, inner.got)
-	}
-	// Outside a tenant scope no support session applies.
-	if names, err := actors.Names(permissionset.With(context.Background()), []uint{support}); err != nil || len(names) != 0 {
-		t.Fatalf("unscoped = %v, %v", names, err)
 	}
 }

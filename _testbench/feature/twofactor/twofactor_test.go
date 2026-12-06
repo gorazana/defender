@@ -2,14 +2,16 @@ package twofactor_test
 
 import (
 	"fmt"
-	coresecurity "github.com/gorazana/core/contracts/security"
 	"net/url"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	coresecurity "github.com/gorazana/core/contracts/security"
+
 	accessfixture "app/tests/packages/access/feature/fixture"
+
 	http "github.com/goravel/framework/contracts/http"
 	"github.com/goravel/framework/contracts/route"
 	corecontracts "github.com/gorazana/core/contracts"
@@ -114,11 +116,11 @@ func TestTwoFactor(t *testing.T) {
 	app := accessfixture.Boot(t, func(router route.Router) {
 		// Test-only adapter supplies a verified identity; production OIDC stays in SSO.
 		router.Post("/_test/external-sign-in", func(ctx http.Context) http.Response {
-			bridge, e := facades.Resolve[corecontracts.ExternalIdentities](corecontracts.ExternalIdentitiesBinding)
+			bridge, e := facades.Resolve[accesscontracts.ExternalIdentities](accesscontracts.ExternalIdentitiesBinding)
 			if e != nil {
 				t.Fatal(e)
 			}
-			result, e := bridge.SignIn(ctx, corecontracts.VerifiedExternalIdentity{Subject: "member-sso", Email: "member@example.test", EmailVerified: true}, corecontracts.ExternalProviderPolicy{ProviderID: "fixture", AllowedDomains: []string{"example.test"}})
+			result, e := bridge.SignIn(ctx, accesscontracts.VerifiedExternalIdentity{Subject: "member-sso", Email: "member@example.test", EmailVerified: true}, accesscontracts.ExternalProviderPolicy{ProviderID: "fixture", AllowedDomains: []string{"example.test"}})
 			if e != nil {
 				return ctx.Response().Json(401, http.Json{"error": "rejected"})
 			}
@@ -259,7 +261,7 @@ func TestTwoFactor(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if _, e := (repositories.ExternalIdentities{}).Resolve(linkScope, corecontracts.VerifiedExternalIdentity{Subject: "member-sso", Email: "member@example.test", EmailVerified: true}, corecontracts.ExternalProviderPolicy{ProviderID: "fixture", AllowedDomains: []string{"example.test"}}, true); e != nil {
+	if _, e := (repositories.ExternalIdentities{}).Resolve(linkScope, accesscontracts.VerifiedExternalIdentity{Subject: "member-sso", Email: "member@example.test", EmailVerified: true}, accesscontracts.ExternalProviderPolicy{ProviderID: "fixture", AllowedDomains: []string{"example.test"}}, true); e != nil {
 		t.Fatal(e)
 	}
 	linkRelease()
@@ -307,7 +309,7 @@ func TestTwoFactor(t *testing.T) {
 	if e = pool.QueryRow("SELECT id FROM member_users WHERE tenant_id = ? AND email = ?", tenant, "owner@example.test").Scan(&recoveryID); e != nil {
 		t.Fatal(e)
 	}
-	if e = (repositories.ExternalIdentities{}).SavePolicy(requiredScope, corecontracts.SSOPolicy{Required: true, BreakGlassUserID: recoveryID}); e != nil {
+	if e = (repositories.ExternalIdentities{}).SavePolicy(requiredScope, accesscontracts.SSOPolicy{Required: true, BreakGlassUserID: recoveryID}); e != nil {
 		t.Fatal(e)
 	}
 	requiredRelease()
@@ -338,7 +340,7 @@ func TestTwoFactor(t *testing.T) {
 	if e = users.CreateWithAccess(requiredScope, recoveryAccount, accesscontracts.UserAccess{RoleIDs: []uint{recoveryOwner.Roles[0].ID}}); e != nil {
 		t.Fatal(e)
 	}
-	if e = (repositories.ExternalIdentities{}).SavePolicy(requiredScope, corecontracts.SSOPolicy{Required: true, BreakGlassUserID: recoveryAccount.ID}); e != nil {
+	if e = (repositories.ExternalIdentities{}).SavePolicy(requiredScope, accesscontracts.SSOPolicy{Required: true, BreakGlassUserID: recoveryAccount.ID}); e != nil {
 		t.Fatal(e)
 	}
 	requiredRelease()
@@ -352,7 +354,7 @@ func TestTwoFactor(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if e = (repositories.ExternalIdentities{}).SavePolicy(requiredScope, corecontracts.SSOPolicy{}); e != nil {
+	if e = (repositories.ExternalIdentities{}).SavePolicy(requiredScope, accesscontracts.SSOPolicy{}); e != nil {
 		t.Fatal(e)
 	}
 	requiredRelease()

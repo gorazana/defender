@@ -5,6 +5,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
 	core "github.com/gorazana/core/contracts"
 	coresecurity "github.com/gorazana/core/contracts/security"
 	"github.com/gorazana/core/facades"
@@ -14,13 +22,6 @@ import (
 	"github.com/gorazana/defender/database/repositories"
 	"github.com/gorazana/defender/domain"
 	"github.com/gorazana/defender/usecases"
-	"net/url"
-	"path/filepath"
-	"strings"
-	"sync"
-	"sync/atomic"
-	"testing"
-	"time"
 )
 
 type session struct {
@@ -81,8 +82,8 @@ func Run(t *testing.T, dsn string) {
 	owners, _ := facades.Resolve[core.TenantAccounts](core.TenantAccountsBinding)
 	passwords, _ := facades.Resolve[contracts.PasswordHasher](contracts.PasswordHasherBinding)
 	repo := repositories.ExternalIdentities{}
-	policy := core.ExternalProviderPolicy{ProviderID: "idp", AllowedDomains: []string{"example.test"}}
-	identity := core.VerifiedExternalIdentity{Subject: "subject", Email: "owner@example.test", Name: "Owner", EmailVerified: true}
+	policy := contracts.ExternalProviderPolicy{ProviderID: "idp", AllowedDomains: []string{"example.test"}}
+	identity := contracts.VerifiedExternalIdentity{Subject: "subject", Email: "owner@example.test", Name: "Owner", EmailVerified: true}
 	run := time.Now().UnixNano() % 1000000000
 	for _, slug := range []string{fmt.Sprintf("ext-one-%d", run), fmt.Sprintf("ext-two-%d", run)} {
 		tenant := featuretest.ID(browser.JSON("POST", "/api/admin/tenants", map[string]any{"name": slug, "slug": slug}, 201)["tenant"])
@@ -117,7 +118,7 @@ func Run(t *testing.T, dsn string) {
 		login := usecases.NewLogin(users, passwords, sess)
 		login.Policy = repo
 		service := &usecases.External{Store: repo, Users: users, RolesStore: roles, Checker: checker, Session: sess, Login: login, Hold: func(_ context.Context, id uint) error { held = id; return nil }}
-		for _, bad := range []core.VerifiedExternalIdentity{{Subject: "bad", Email: identity.Email}, {Subject: "bad", Email: "owner@other.test", EmailVerified: true}} {
+		for _, bad := range []contracts.VerifiedExternalIdentity{{Subject: "bad", Email: identity.Email}, {Subject: "bad", Email: "owner@other.test", EmailVerified: true}} {
 			if _, e := service.SignIn(ctx, bad, policy); e == nil {
 				t.Fatal("unverified/domain linked")
 			}
@@ -140,7 +141,7 @@ func Run(t *testing.T, dsn string) {
 		// subject of that provider with the same (verified) email is refused.
 		recycled := identity
 		recycled.Subject = "recycled"
-		if _, e := service.SignIn(ctx, recycled, policy); !errors.Is(e, core.ErrExternalIdentity) {
+		if _, e := service.SignIn(ctx, recycled, policy); !errors.Is(e, contracts.ErrExternalIdentity) {
 			t.Fatal("second subject linked by email", e)
 		}
 		jit := policy
@@ -150,7 +151,7 @@ func Run(t *testing.T, dsn string) {
 			t.Fatal(e)
 		}
 		jit.DefaultRoleID = basic.ID
-		newIdentity := core.VerifiedExternalIdentity{Subject: "new", Email: "new@example.test", Name: "New member", EmailVerified: true}
+		newIdentity := contracts.VerifiedExternalIdentity{Subject: "new", Email: "new@example.test", Name: "New member", EmailVerified: true}
 		created, e := service.SignIn(ctx, newIdentity, jit)
 		if e != nil || !created.Created {
 			t.Fatal(created, e)
@@ -169,7 +170,7 @@ func Run(t *testing.T, dsn string) {
 			{"whitespace", " \r\n\t ", "jit-whitespace@example.test"},
 			{"ordinary", "Élodie O'Connor", "Élodie O'Connor"},
 		} {
-			claim := core.VerifiedExternalIdentity{
+			claim := contracts.VerifiedExternalIdentity{
 				Subject: "jit-" + tc.key, Email: "jit-" + tc.key + "@example.test",
 				Name: tc.name, EmailVerified: true,
 			}
@@ -203,7 +204,7 @@ func Run(t *testing.T, dsn string) {
 		if e := users.CreateWithAccess(ctx, empty, contracts.UserAccess{RoleIDs: []uint{roleRows[0].ID}}); e != nil {
 			t.Fatal(e)
 		}
-		emptyPolicy := core.SSOPolicy{Required: true, BreakGlassUserID: empty.ID}
+		emptyPolicy := contracts.SSOPolicy{Required: true, BreakGlassUserID: empty.ID}
 		if e := service.ConfigurePolicy(ctx, emptyPolicy, 1); e == nil {
 			t.Fatal("unset credential configured")
 		}
@@ -212,7 +213,7 @@ func Run(t *testing.T, dsn string) {
 		}
 		adminJIT := jit
 		adminJIT.DefaultRoleID = roleRows[0].ID
-		adminIdentity := core.VerifiedExternalIdentity{Subject: "jit-admin", Email: "jit-admin@example.test", EmailVerified: true}
+		adminIdentity := contracts.VerifiedExternalIdentity{Subject: "jit-admin", Email: "jit-admin@example.test", EmailVerified: true}
 		adminCreated, e := service.SignIn(ctx, adminIdentity, adminJIT)
 		if e != nil {
 			t.Fatal(e)
@@ -227,7 +228,7 @@ func Run(t *testing.T, dsn string) {
 				t.Fatal("passwordless JIT offered for recovery")
 			}
 		}
-		candidate := core.SSOPolicy{Required: true, BreakGlassUserID: adminCreated.UserID}
+		candidate := contracts.SSOPolicy{Required: true, BreakGlassUserID: adminCreated.UserID}
 		if e := service.ConfigurePolicy(ctx, candidate, 1); e == nil {
 			t.Fatal("passwordless recovery configured")
 		}
@@ -261,7 +262,7 @@ func Run(t *testing.T, dsn string) {
 		if e := service.ConfigurePolicy(ctx, candidate, 1); e != nil {
 			t.Fatal(e)
 		}
-		if e := service.ConfigurePolicy(ctx, core.SSOPolicy{}, 0); e != nil {
+		if e := service.ConfigurePolicy(ctx, contracts.SSOPolicy{}, 0); e != nil {
 			t.Fatal(e)
 		}
 		// The bootstrap uses this existing DB-backed purpose, with one winner even
@@ -379,13 +380,13 @@ func Run(t *testing.T, dsn string) {
 			t.Fatal(e)
 		}
 		sess.id = owner
-		if e = service.ConfigurePolicy(ctx, core.SSOPolicy{Required: true, BreakGlassUserID: owner}, 0); e == nil {
+		if e = service.ConfigurePolicy(ctx, contracts.SSOPolicy{Required: true, BreakGlassUserID: owner}, 0); e == nil {
 			t.Fatal("enabled without provider")
 		}
-		if e = service.ConfigurePolicy(ctx, core.SSOPolicy{Required: true, BreakGlassUserID: owner}, 1); e != nil {
+		if e = service.ConfigurePolicy(ctx, contracts.SSOPolicy{Required: true, BreakGlassUserID: owner}, 1); e != nil {
 			t.Fatal(e)
 		}
-		if e = service.CheckProviderDisable(ctx, 0); !errors.Is(e, core.ErrSSORequired) {
+		if e = service.CheckProviderDisable(ctx, 0); !errors.Is(e, contracts.ErrSSORequired) {
 			t.Fatal(e)
 		}
 		if e = users.SetStatus(ctx, []uint{owner}, domain.StatusInactive, owner); e == nil {
@@ -431,13 +432,13 @@ func Run(t *testing.T, dsn string) {
 		if links, e := service.Links(ctx, 0); e != nil || len(links) != 1 {
 			t.Fatal("self links", links, e)
 		}
-		if e := service.ConfigurePolicy(ctx, core.SSOPolicy{}, 0); e == nil {
+		if e := service.ConfigurePolicy(ctx, contracts.SSOPolicy{}, 0); e == nil {
 			t.Fatal("ordinary account changed SSO policy")
 		}
 		if e = service.Unlink(ctx, "idp", "subject"); e == nil {
 			t.Fatal("unlinked another user")
 		}
-		if e = service.Unlink(ctx, "idp", "new"); !errors.Is(e, core.ErrSSORequired) {
+		if e = service.Unlink(ctx, "idp", "new"); !errors.Is(e, contracts.ErrSSORequired) {
 			t.Fatal("last link removed", e)
 		}
 		if e = users.SetStatus(ctx, []uint{member.ID}, domain.StatusInactive, owner); e != nil {
@@ -447,7 +448,7 @@ func Run(t *testing.T, dsn string) {
 			t.Fatal("inactive linked account signed in")
 		}
 		sess.id = owner
-		if e = service.ConfigurePolicy(ctx, core.SSOPolicy{}, 0); e != nil {
+		if e = service.ConfigurePolicy(ctx, contracts.SSOPolicy{}, 0); e != nil {
 			t.Fatal(e)
 		}
 		sess.id = member.ID
@@ -462,7 +463,7 @@ func Run(t *testing.T, dsn string) {
 	}
 	platform := identity
 	platform.Email = "platform@example.test"
-	if _, e := repo.Resolve(t.Context(), platform, core.ExternalProviderPolicy{ProviderID: "idp", CreateAccounts: true, DefaultRoleID: 1}, true); e == nil {
+	if _, e := repo.Resolve(t.Context(), platform, contracts.ExternalProviderPolicy{ProviderID: "idp", CreateAccounts: true, DefaultRoleID: 1}, true); e == nil {
 		t.Fatal("platform JIT")
 	}
 	linked, e := repo.Resolve(t.Context(), platform, policy, true)
@@ -471,7 +472,7 @@ func Run(t *testing.T, dsn string) {
 	}
 	recycledPlatform := platform
 	recycledPlatform.Subject = "recycled"
-	if _, e := repo.Resolve(t.Context(), recycledPlatform, policy, true); !errors.Is(e, core.ErrExternalIdentity) {
+	if _, e := repo.Resolve(t.Context(), recycledPlatform, policy, true); !errors.Is(e, contracts.ErrExternalIdentity) {
 		t.Fatal("platform second subject linked by email", e)
 	}
 	browser.JSON("GET", "/api/account/external-identities", nil, 200)

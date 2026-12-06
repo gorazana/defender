@@ -3,8 +3,9 @@ package repositories
 import (
 	"context"
 	"errors"
-	frameworkdb "github.com/goravel/framework/database/db"
 	"time"
+
+	frameworkdb "github.com/goravel/framework/database/db"
 
 	coredatabase "github.com/gorazana/core/database"
 	"github.com/gorazana/defender/contracts"

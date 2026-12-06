@@ -18,11 +18,11 @@ import (
 // outside a tenant).
 type memberAccounts struct{}
 
-var _ corecontracts.MemberAccounts = memberAccounts{}
+var _ contracts.MemberAccounts = memberAccounts{}
 
 func (memberAccounts) build(ctx context.Context) (*usecases.MemberAccounts, error) {
 	if scope.From(ctx).Tenant == 0 {
-		return nil, corecontracts.ErrMemberInviteForbidden
+		return nil, contracts.ErrMemberInviteForbidden
 	}
 	users, roles, permissions, _, err := repositories.NewMemberRepositories(ctx)
 	if err != nil {
@@ -32,26 +32,22 @@ func (memberAccounts) build(ctx context.Context) (*usecases.MemberAccounts, erro
 	if err != nil {
 		return nil, err
 	}
-	checker, err := facades.Resolve[corecontracts.PermissionChecker](corecontracts.PermissionCheckerBinding)
-	if err != nil {
-		return nil, err
-	}
-	links, _ := facades.Resolve[corecontracts.AccountPersonLinks](corecontracts.AccountPersonLinksBinding)
+	links, _ := facades.Resolve[contracts.AccountPersonLinks](contracts.AccountPersonLinksBinding)
 	return &usecases.MemberAccounts{
 		Manage: usecases.NewManageUsers(users, roles, permissions, passwords), Users: users, Roles: roles,
 		Records: repositories.PersonAccounts{}, Invitations: recovery(users, passwords),
 		Compose: func(ctx context.Context) usecases.Compose { return security.InviteMail(ctx) },
-		Allows:  checker.Allows, Links: links,
+		Allows:  security.AccountChecker{}.Allows, Links: links,
 		Audit:   func(ctx context.Context, event corecontracts.AuditEvent) { corehttp.Audit(ctx, event) },
-		Ready:   (*security.TenantAccounts)(nil).InvitationsAvailable,
+		Ready:   security.InvitationsReady,
 		Locales: configuredLocales,
 	}, nil
 }
 
-func (m memberAccounts) InviteMember(ctx context.Context, in corecontracts.MemberInvite) (corecontracts.MemberInvitation, error) {
+func (m memberAccounts) InviteMember(ctx context.Context, in contracts.MemberInvite) (contracts.MemberInvitation, error) {
 	u, err := m.build(ctx)
 	if err != nil {
-		return corecontracts.MemberInvitation{}, err
+		return contracts.MemberInvitation{}, err
 	}
 	return u.InviteMember(ctx, in)
 }
@@ -77,23 +73,23 @@ func configuredLocales(ctx context.Context) []string {
 	return resolver.Locales(ctx)
 }
 
-func (m memberAccounts) AccountOf(ctx context.Context, id uint) (corecontracts.MemberAccount, bool, error) {
+func (m memberAccounts) AccountOf(ctx context.Context, id uint) (contracts.MemberAccount, bool, error) {
 	u, err := m.build(ctx)
 	if err != nil {
-		return corecontracts.MemberAccount{}, false, err
+		return contracts.MemberAccount{}, false, err
 	}
 	return u.AccountOf(ctx, id)
 }
 
-func (m memberAccounts) AccountByEmail(ctx context.Context, email string) (corecontracts.MemberAccount, bool, error) {
+func (m memberAccounts) AccountByEmail(ctx context.Context, email string) (contracts.MemberAccount, bool, error) {
 	u, err := m.build(ctx)
 	if err != nil {
-		return corecontracts.MemberAccount{}, false, err
+		return contracts.MemberAccount{}, false, err
 	}
 	return u.AccountByEmail(ctx, email)
 }
 
-func (m memberAccounts) GrantableRoles(ctx context.Context, actor uint) ([]corecontracts.MemberRole, error) {
+func (m memberAccounts) GrantableRoles(ctx context.Context, actor uint) ([]contracts.MemberRole, error) {
 	u, err := m.build(ctx)
 	if err != nil {
 		return nil, err

@@ -11,7 +11,6 @@ import (
 	"github.com/goravel/framework/contracts/foundation"
 	frameworkfoundation "github.com/goravel/framework/foundation"
 	coreconsole "github.com/gorazana/core/console"
-	"github.com/gorazana/core/contracts"
 	"github.com/gorazana/core/contracts/security"
 	"github.com/gorazana/core/module"
 	"github.com/gorazana/defender/database/repositories"
@@ -46,7 +45,7 @@ func catalogueUpgradeRegistry(t *testing.T, app foundation.Application, version 
 	// the database and checker are real, already bound to the app.
 	registry := module.NewRegistry(
 		descriptor("core", "github.com/gorazana/core", module.CoreVersion),
-		descriptor("access", "github.com/gorazana/defender", "0.5.0"),
+		descriptor("access", "github.com/gorazana/defender", "0.6.0"),
 		descriptor("reports", "example.test/reports", version),
 	)
 	module.Bind(app, registry)
@@ -66,7 +65,7 @@ func catalogueUpgradeRegistry(t *testing.T, app foundation.Application, version 
 func TestModuleUpgradeAddsCatalogueRowWithoutGrant(t *testing.T) {
 	db, _ := homeUpgradeStore(t, "", "core")
 	app := frameworkfoundation.App
-	app.Instance(contracts.PermissionCheckerBinding, repositories.NewAuthorization())
+	app.Instance(security.CatalogueBinding, repositories.Catalogue{})
 	// Supply the remaining columns of the real Defender catalogue and
 	// role schema in this disposable fixture. Existing grants are retained.
 	for _, statement := range []string{

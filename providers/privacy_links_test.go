@@ -6,16 +6,17 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gorazana/defender/contracts"
+
 	"github.com/goravel/framework/contracts/foundation"
 	frameworkfoundation "github.com/goravel/framework/foundation"
 
-	corecontracts "github.com/gorazana/core/contracts"
 	"github.com/gorazana/core/kernel/errs"
 	"github.com/gorazana/core/testing/fakes"
 )
 
 type privacyLinksFixture struct {
-	corecontracts.AccountPersonLinks
+	contracts.AccountPersonLinks
 	unlink func(context.Context, uint, uint) error
 }
 
@@ -27,14 +28,14 @@ func TestPersonalDataUnlinkUsesOwningApplicationAndOriginalArguments(t *testing.
 	first, second := fakes.App(t), fakes.App(t)
 	ctx := t.Context()
 	firstCalls, secondCalls := 0, 0
-	first.Instance(corecontracts.AccountPersonLinksBinding, &privacyLinksFixture{unlink: func(got context.Context, account, actor uint) error {
+	first.Instance(contracts.AccountPersonLinksBinding, &privacyLinksFixture{unlink: func(got context.Context, account, actor uint) error {
 		firstCalls++
 		if got != ctx || account != 41 || actor != 0 {
 			t.Fatal("first application's unlink arguments changed")
 		}
 		return nil
 	}})
-	second.Instance(corecontracts.AccountPersonLinksBinding, &privacyLinksFixture{unlink: func(got context.Context, account, actor uint) error {
+	second.Instance(contracts.AccountPersonLinksBinding, &privacyLinksFixture{unlink: func(got context.Context, account, actor uint) error {
 		secondCalls++
 		if got != ctx || account != 42 || actor != 0 {
 			t.Fatal("second application's unlink arguments changed")
@@ -65,28 +66,28 @@ func TestPersonalDataUnlinkAllowsOnlyExactBindingAbsence(t *testing.T) {
 			case "nil application":
 				app = nil
 			case "wrong type":
-				app.Instance(corecontracts.AccountPersonLinksBinding, "synthetic private person-link credential")
+				app.Instance(contracts.AccountPersonLinksBinding, "synthetic private person-link credential")
 			case "typed nil":
 				var service *privacyLinksFixture
-				app.Instance(corecontracts.AccountPersonLinksBinding, service)
+				app.Instance(contracts.AccountPersonLinksBinding, service)
 			case "factory error":
 				cause = private
-				app.Bind(corecontracts.AccountPersonLinksBinding, func(foundation.Application) (any, error) { return nil, private })
+				app.Bind(contracts.AccountPersonLinksBinding, func(foundation.Application) (any, error) { return nil, private })
 			case "factory panic":
 				cause = private
-				app.Bind(corecontracts.AccountPersonLinksBinding, func(foundation.Application) (any, error) { panic(private) })
+				app.Bind(contracts.AccountPersonLinksBinding, func(foundation.Application) (any, error) { panic(private) })
 			case "missing dependency":
 				cause = &frameworkfoundation.BindingNotFoundError{Key: "example.dependency"}
-				app.Bind(corecontracts.AccountPersonLinksBinding, func(foundation.Application) (any, error) { return nil, cause })
+				app.Bind(contracts.AccountPersonLinksBinding, func(foundation.Application) (any, error) { return nil, cause })
 			case "declared binding returns missing":
-				cause = &frameworkfoundation.BindingNotFoundError{Key: corecontracts.AccountPersonLinksBinding}
-				app.Bind(corecontracts.AccountPersonLinksBinding, func(foundation.Application) (any, error) { return nil, cause })
+				cause = &frameworkfoundation.BindingNotFoundError{Key: contracts.AccountPersonLinksBinding}
+				app.Bind(contracts.AccountPersonLinksBinding, func(foundation.Application) (any, error) { return nil, cause })
 			case "unlink error":
 				cause = private
-				app.Instance(corecontracts.AccountPersonLinksBinding, &privacyLinksFixture{unlink: func(context.Context, uint, uint) error { return private }})
+				app.Instance(contracts.AccountPersonLinksBinding, &privacyLinksFixture{unlink: func(context.Context, uint, uint) error { return private }})
 			case "unlink panic":
 				cause = private
-				app.Instance(corecontracts.AccountPersonLinksBinding, &privacyLinksFixture{unlink: func(context.Context, uint, uint) error { panic(private) }})
+				app.Instance(contracts.AccountPersonLinksBinding, &privacyLinksFixture{unlink: func(context.Context, uint, uint) error { panic(private) }})
 			}
 			err := unlinkAccountPerson(app, t.Context(), 41)
 			var typed *errs.Error
@@ -124,7 +125,7 @@ func TestPersonalDataUnlinkPreservesOperationErrorClassification(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			app := fakes.App(t)
-			app.Instance(corecontracts.AccountPersonLinksBinding, &privacyLinksFixture{unlink: func(context.Context, uint, uint) error { return tc.failure }})
+			app.Instance(contracts.AccountPersonLinksBinding, &privacyLinksFixture{unlink: func(context.Context, uint, uint) error { return tc.failure }})
 			err := unlinkAccountPerson(app, t.Context(), 41)
 			if errs.KindOf(err) != tc.kind || !errors.Is(err, tc.cause) {
 				t.Fatalf("operation classification or cause changed: %v", err)

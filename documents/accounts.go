@@ -20,6 +20,7 @@ import (
 	"github.com/gorazana/defender/database/repositories"
 	"github.com/gorazana/defender/domain"
 	accesslabels "github.com/gorazana/defender/labels"
+	"github.com/gorazana/defender/security"
 	"github.com/gorazana/defender/usecases"
 )
 
@@ -36,7 +37,7 @@ func labels(en, fr string) map[string]string { return map[string]string{"en": en
 // Accounts implements ReadSource (and, through Target, ImportTarget) for
 // tenant accounts.
 type Accounts struct {
-	Checker   func() (corecontracts.PermissionChecker, error)
+	Checker   func() (contracts.AccountPermissions, error)
 	Passwords func() (contracts.PasswordHasher, error)
 	// Invite emails invitations to newly created accounts (by address).
 	Invite func(ctx context.Context, emails []string) error
@@ -49,8 +50,8 @@ var _ corecontracts.DocumentProfileProvider = (*Accounts)(nil)
 // NewAccounts resolves shared services lazily, after every provider registered.
 func NewAccounts() *Accounts {
 	return &Accounts{
-		Checker: func() (corecontracts.PermissionChecker, error) {
-			return facades.Resolve[corecontracts.PermissionChecker](corecontracts.PermissionCheckerBinding)
+		Checker: func() (contracts.AccountPermissions, error) {
+			return security.AccountChecker{}, nil
 		},
 		Passwords: func() (contracts.PasswordHasher, error) {
 			return facades.Resolve[contracts.PasswordHasher](contracts.PasswordHasherBinding)

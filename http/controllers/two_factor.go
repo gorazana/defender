@@ -10,12 +10,12 @@ import (
 	corecontracts "github.com/gorazana/core/contracts"
 	"github.com/gorazana/core/facades"
 	corehttp "github.com/gorazana/core/http"
-	"github.com/gorazana/core/support/qr"
 	"github.com/gorazana/defender/contracts"
 	"github.com/gorazana/defender/domain"
 	"github.com/gorazana/defender/http/props"
 	"github.com/gorazana/defender/http/requests"
 	"github.com/gorazana/defender/security"
+	"github.com/gorazana/defender/support/qr"
 	"github.com/gorazana/defender/usecases"
 )
 
@@ -138,7 +138,7 @@ func (c *Controller) TwoFactorPage(ctx contractshttp.Context) contractshttp.Resp
 			if (security.ExternalEnrolment{}).Available(ctx, user) {
 				page.Step = "external"
 			}
-			if options, err := facades.Resolve[corecontracts.SignInOptions](corecontracts.SignInOptionsBinding); err == nil {
+			if options, err := facades.Resolve[contracts.SignInOptions](contracts.SignInOptionsBinding); err == nil {
 				page.SignInOptions, _ = options.Options(ctx.Context())
 			}
 		}

@@ -5,6 +5,8 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/gorazana/defender/contracts"
+
 	contractshttp "github.com/goravel/framework/contracts/http"
 
 	corecontracts "github.com/gorazana/core/contracts"
@@ -33,7 +35,7 @@ func unlinkPerson(ctx context.Context, accountID, actor uint) {
 	if scope.From(ctx).Tenant == 0 {
 		return
 	}
-	links, err := facades.Resolve[corecontracts.AccountPersonLinks](corecontracts.AccountPersonLinksBinding)
+	links, err := facades.Resolve[contracts.AccountPersonLinks](contracts.AccountPersonLinksBinding)
 	if err != nil {
 		return
 	}
@@ -45,7 +47,7 @@ func unlinkPerson(ctx context.Context, accountID, actor uint) {
 // accountPeople resolves the people ports; each is nil when no module
 // provides it.
 func (c *AdminController) accountPeople() usecases.AccountPeople {
-	links, _ := facades.Resolve[corecontracts.AccountPersonLinks](corecontracts.AccountPersonLinksBinding)
+	links, _ := facades.Resolve[contracts.AccountPersonLinks](contracts.AccountPersonLinksBinding)
 	writes, _ := facades.Resolve[corecontracts.DirectoryWrites](corecontracts.DirectoryWritesBinding)
 	people, _ := facades.Resolve[corecontracts.PeopleDirectory](corecontracts.PeopleDirectoryBinding)
 	return usecases.AccountPeople{Users: c.users, Links: links, Writes: writes, People: people}
@@ -74,7 +76,7 @@ func (c *AdminController) userPerson(ctx contractshttp.Context, user *domain.Use
 		return out
 	}
 	out := &props.UserPerson{}
-	actorID, _ := corehttp.UserID(ctx)
+	actorID, _ := signedIn(ctx)
 	if !manageable || user.ID == actorID || !gate.Allows("access.users.update", nil) {
 		return out
 	}
@@ -171,11 +173,11 @@ func (c *AdminController) CreateUserPerson(ctx contractshttp.Context) contractsh
 func personFailure(ctx contractshttp.Context, err error, back, index string) contractshttp.Response {
 	key := ""
 	switch {
-	case errors.Is(err, usecases.ErrPersonAlreadyLinked), errors.Is(err, corecontracts.ErrMemberAccountLinked):
+	case errors.Is(err, usecases.ErrPersonAlreadyLinked), errors.Is(err, contracts.ErrMemberAccountLinked):
 		key = "account_already_has_person"
-	case errors.Is(err, corecontracts.ErrMemberPersonLinked):
+	case errors.Is(err, contracts.ErrMemberPersonLinked):
 		key = "person_already_has_account"
-	case errors.Is(err, corecontracts.ErrMemberPersonMissing), errors.Is(err, usecases.ErrPersonNotVisible):
+	case errors.Is(err, contracts.ErrMemberPersonMissing), errors.Is(err, usecases.ErrPersonNotVisible):
 		key = "choose_a_person"
 	case errors.Is(err, usecases.ErrOwnAccountLink):
 		key = "own_account_link"

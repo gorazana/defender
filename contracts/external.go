@@ -2,16 +2,15 @@ package contracts
 
 import (
 	"context"
-	core "github.com/gorazana/core/contracts"
 )
 
 // ExternalStore owns atomic account/role/link writes in one resolved realm.
 type ExternalStore interface {
-	Resolve(context.Context, core.VerifiedExternalIdentity, core.ExternalProviderPolicy, bool) (core.ExternalSignIn, error)
-	Links(context.Context, uint) ([]core.ExternalLink, error)
+	Resolve(context.Context, VerifiedExternalIdentity, ExternalProviderPolicy, bool) (ExternalSignIn, error)
+	Links(context.Context, uint) ([]ExternalLink, error)
 	Unlink(context.Context, uint, string, string, bool) error
-	Policy(context.Context) (core.SSOPolicy, error)
-	SavePolicy(context.Context, core.SSOPolicy) error
+	Policy(context.Context) (SSOPolicy, error)
+	SavePolicy(context.Context, SSOPolicy) error
 	Erase(context.Context, uint) error
 }
 

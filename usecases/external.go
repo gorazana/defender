@@ -3,13 +3,13 @@ package usecases
 import (
 	"context"
 	"errors"
-	core "github.com/gorazana/core/contracts"
-	"github.com/gorazana/core/kernel/scope"
-	"github.com/gorazana/defender/contracts"
-	"github.com/gorazana/defender/domain"
 	"net/mail"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/gorazana/core/kernel/scope"
+	"github.com/gorazana/defender/contracts"
+	"github.com/gorazana/defender/domain"
 )
 
 type External struct {
@@ -17,25 +17,25 @@ type External struct {
 	Users      contracts.UserRepository
 	RolesStore contracts.RoleRepository
 	Session    contracts.Session
-	Checker    core.PermissionChecker
+	Checker    contracts.AccountPermissions
 	Login      *Login
 	Hold       func(context.Context, uint) error
 	Enrolment  contracts.EnrolmentAuthorization
 }
 
-func ValidateExternal(ctx context.Context, id core.VerifiedExternalIdentity, p core.ExternalProviderPolicy) (bool, error) {
+func ValidateExternal(ctx context.Context, id contracts.VerifiedExternalIdentity, p contracts.ExternalProviderPolicy) (bool, error) {
 	tenant := scope.From(ctx).Tenant != 0
 	if !utf8.ValidString(p.ProviderLabel) || utf8.RuneCountInString(p.ProviderLabel) > 120 || len(p.ProviderID) < 1 || len(p.ProviderID) > 64 || strings.TrimSpace(p.ProviderID) != p.ProviderID || len(id.Subject) < 1 || len(id.Subject) > 255 || strings.TrimSpace(id.Subject) == "" || strings.ContainsAny(id.Subject, "\x00\r\n") || (!tenant && (p.CreateAccounts || p.DefaultRoleID != 0)) || (p.CreateAccounts && p.DefaultRoleID == 0) {
-		return false, core.ErrExternalIdentity
+		return false, contracts.ErrExternalIdentity
 	}
 	for _, c := range p.ProviderID {
 		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_') {
-			return false, core.ErrExternalIdentity
+			return false, contracts.ErrExternalIdentity
 		}
 	}
 	return ValidExternalFirstLink(id, p), nil
 }
-func ValidExternalFirstLink(id core.VerifiedExternalIdentity, p core.ExternalProviderPolicy) bool {
+func ValidExternalFirstLink(id contracts.VerifiedExternalIdentity, p contracts.ExternalProviderPolicy) bool {
 	email := strings.ToLower(strings.TrimSpace(id.Email))
 	a, e := mail.ParseAddress(email)
 	if !id.EmailVerified || e != nil || a.Address != email || len(email) > 254 {
@@ -52,13 +52,13 @@ func ValidExternalFirstLink(id core.VerifiedExternalIdentity, p core.ExternalPro
 	}
 	return false
 }
-func (s *External) SignIn(ctx context.Context, id core.VerifiedExternalIdentity, p core.ExternalProviderPolicy) (core.ExternalSignIn, error) {
+func (s *External) SignIn(ctx context.Context, id contracts.VerifiedExternalIdentity, p contracts.ExternalProviderPolicy) (contracts.ExternalSignIn, error) {
 	first, e := ValidateExternal(ctx, id, p)
 	if e != nil {
-		return core.ExternalSignIn{}, e
+		return contracts.ExternalSignIn{}, e
 	}
-	if actor, e := s.Session.UserID(ctx); e == nil && core.IsSupportIdentity(actor) {
-		return core.ExternalSignIn{}, core.ErrExternalIdentity
+	if scope.From(ctx).Actor.Kind == scope.Support {
+		return contracts.ExternalSignIn{}, contracts.ErrExternalIdentity
 	}
 	result, e := s.Store.Resolve(ctx, id, p, first)
 	if e != nil {
@@ -66,14 +66,14 @@ func (s *External) SignIn(ctx context.Context, id core.VerifiedExternalIdentity,
 	}
 	u, e := s.Users.FindByID(ctx, result.UserID)
 	if e != nil {
-		return core.ExternalSignIn{}, e
+		return contracts.ExternalSignIn{}, e
 	}
-	if !u.Active() || core.IsSupportIdentity(u.ID) {
-		return core.ExternalSignIn{}, core.ErrExternalIdentity
+	if !u.Active() {
+		return contracts.ExternalSignIn{}, contracts.ErrExternalIdentity
 	}
 	if u.TwoFactorAt != nil {
 		if e = s.Hold(ctx, u.ID); e != nil {
-			return core.ExternalSignIn{}, e
+			return contracts.ExternalSignIn{}, e
 		}
 		result.PendingMFA = true
 		return result, nil
@@ -86,8 +86,8 @@ func (s *External) SignIn(ctx context.Context, id core.VerifiedExternalIdentity,
 }
 func (s *External) actor(ctx context.Context, ability string) (uint, error) {
 	id, e := s.Session.UserID(ctx)
-	if e != nil || id == 0 || core.IsSupportIdentity(id) {
-		return 0, core.ErrExternalIdentity
+	if e != nil || id == 0 || scope.From(ctx).Actor.Kind == scope.Support {
+		return 0, contracts.ErrExternalIdentity
 	}
 	if ability != "" {
 		ok, e := s.Checker.Allows(ctx, id, ability)
@@ -95,12 +95,12 @@ func (s *External) actor(ctx context.Context, ability string) (uint, error) {
 			return 0, e
 		}
 		if !ok {
-			return 0, core.ErrExternalIdentity
+			return 0, contracts.ErrExternalIdentity
 		}
 	}
 	return id, nil
 }
-func (s *External) Links(ctx context.Context, user uint) ([]core.ExternalLink, error) {
+func (s *External) Links(ctx context.Context, user uint) ([]contracts.ExternalLink, error) {
 	actor, e := s.actor(ctx, "")
 	if e != nil {
 		return nil, e
@@ -141,7 +141,7 @@ func (s *External) jitAuthority(ctx context.Context) (*authority, error) {
 	}
 	directory, ok := s.Users.(contracts.UserDirectory)
 	if !ok {
-		return nil, core.ErrExternalIdentity
+		return nil, contracts.ErrExternalIdentity
 	}
 	return loadAuthority(ctx, directory, actor)
 }
@@ -151,14 +151,14 @@ func (s *External) jitAuthority(ctx context.Context) (*authority, error) {
 // can resolve trusted display labels without changing authorization data.
 func (s *External) Roles(ctx context.Context) ([]domain.Role, error) {
 	if scope.From(ctx).Tenant == 0 {
-		return nil, core.ErrExternalIdentity
+		return nil, contracts.ErrExternalIdentity
 	}
 	if _, e := s.actor(ctx, "sso.providers.manage"); e != nil {
 		return nil, e
 	}
 	out := []domain.Role{}
 	a, e := s.jitAuthority(ctx)
-	if errors.Is(e, core.ErrExternalIdentity) {
+	if errors.Is(e, contracts.ErrExternalIdentity) {
 		return out, nil
 	}
 	if e != nil {
@@ -179,7 +179,7 @@ func (s *External) Roles(ctx context.Context) ([]domain.Role, error) {
 // ValidateRole accepts a JIT default role only from an actor allowed to grant it.
 func (s *External) ValidateRole(ctx context.Context, id uint) error {
 	if scope.From(ctx).Tenant == 0 || id == 0 {
-		return core.ErrExternalIdentity
+		return contracts.ErrExternalIdentity
 	}
 	a, e := s.jitAuthority(ctx)
 	if e != nil {
@@ -190,35 +190,37 @@ func (s *External) ValidateRole(ctx context.Context, id uint) error {
 		return e
 	}
 	if r == nil || !a.covers(r.Permissions) {
-		return core.ErrExternalIdentity
+		return contracts.ErrExternalIdentity
 	}
 	return nil
 }
-func (s *External) Policy(ctx context.Context) (core.SSOPolicy, error) { return s.Store.Policy(ctx) }
-func (s *External) ConfigurePolicy(ctx context.Context, p core.SSOPolicy, enabled int) error {
+func (s *External) Policy(ctx context.Context) (contracts.SSOPolicy, error) {
+	return s.Store.Policy(ctx)
+}
+func (s *External) ConfigurePolicy(ctx context.Context, p contracts.SSOPolicy, enabled int) error {
 	if scope.From(ctx).Tenant == 0 {
-		return core.ErrExternalIdentity
+		return contracts.ErrExternalIdentity
 	}
 	if _, e := s.actor(ctx, "sso.providers.manage"); e != nil {
 		return e
 	}
 	if p.Required {
-		if enabled < 1 || p.BreakGlassUserID == 0 || core.IsSupportIdentity(p.BreakGlassUserID) {
-			return core.ErrExternalIdentity
+		if enabled < 1 || p.BreakGlassUserID == 0 {
+			return contracts.ErrExternalIdentity
 		}
 		u, e := s.Users.FindByID(ctx, p.BreakGlassUserID)
 		if e != nil {
 			return e
 		}
 		if !u.Active() || !u.HasLocalCredential() {
-			return core.ErrExternalIdentity
+			return contracts.ErrExternalIdentity
 		}
 		ok, e := s.Checker.Allows(ctx, u.ID, "sso.providers.manage")
 		if e != nil {
 			return e
 		}
 		if !ok {
-			return core.ErrExternalIdentity
+			return contracts.ErrExternalIdentity
 		}
 	}
 	return s.Store.SavePolicy(ctx, p)
@@ -229,27 +231,27 @@ func (s *External) CheckProviderDisable(ctx context.Context, remaining int) erro
 		return e
 	}
 	if p.Required && remaining < 1 {
-		return core.ErrSSORequired
+		return contracts.ErrSSORequired
 	}
 	return nil
 }
-func (s *External) ExportLinks(ctx context.Context, user uint) ([]core.ExternalLink, error) {
+func (s *External) ExportLinks(ctx context.Context, user uint) ([]contracts.ExternalLink, error) {
 	return s.Store.Links(ctx, user)
 }
 func (s *External) EraseLinks(ctx context.Context, user uint) error { return s.Store.Erase(ctx, user) }
 
 // BreakGlassAccounts returns bounded active explicit administrators plus the
 // selected account, even if it falls outside the first page.
-func (s *External) BreakGlassAccounts(ctx context.Context) ([]core.ExternalAccount, error) {
+func (s *External) BreakGlassAccounts(ctx context.Context) ([]contracts.ExternalAccount, error) {
 	if scope.From(ctx).Tenant == 0 {
-		return nil, core.ErrExternalIdentity
+		return nil, contracts.ErrExternalIdentity
 	}
 	if _, e := s.actor(ctx, "sso.providers.manage"); e != nil {
 		return nil, e
 	}
 	directory, ok := s.Users.(contracts.UserDirectory)
 	if !ok {
-		return nil, core.ErrExternalIdentity
+		return nil, contracts.ErrExternalIdentity
 	}
 	page, e := directory.Search(ctx, contracts.UserQuery{Status: "active", Page: 1, PerPage: 500})
 	if e != nil {
@@ -260,9 +262,9 @@ func (s *External) BreakGlassAccounts(ctx context.Context) ([]core.ExternalAccou
 		return nil, e
 	}
 	seen := map[uint]bool{}
-	out := []core.ExternalAccount{}
+	out := []contracts.ExternalAccount{}
 	add := func(id uint) error {
-		if id == 0 || seen[id] || core.IsSupportIdentity(id) {
+		if id == 0 || seen[id] {
 			return nil
 		}
 		seen[id] = true
@@ -278,7 +280,7 @@ func (s *External) BreakGlassAccounts(ctx context.Context) ([]core.ExternalAccou
 			return e
 		}
 		if allowed {
-			out = append(out, core.ExternalAccount{ID: id, Name: u.Name, Email: u.Email})
+			out = append(out, contracts.ExternalAccount{ID: id, Name: u.Name, Email: u.Email})
 		}
 		return nil
 	}

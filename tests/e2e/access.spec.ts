@@ -1,4 +1,5 @@
-import { test, expect, visit, fetchIn, expectNoOverflow, LANDLORD, LANDLORD_URL, OWNER, TENANT_URL } from '@tests/e2e/fixtures'
+import { test, expect, visit, fetchIn, expectNoOverflow, LANDLORD_URL, OWNER, TENANT_URL } from '@tests/e2e/fixtures'
+import { LANDLORD } from './identities'
 
 // Sign-in itself runs through the real form once per project and realm in
 // the `sessions` fixture (with the same console/CSP/overflow guards); these

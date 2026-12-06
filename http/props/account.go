@@ -1,6 +1,6 @@
 package props
 
-import core "github.com/gorazana/core/contracts"
+import "github.com/gorazana/defender/contracts"
 
 // AccountPage deliberately excludes authentication and persistence fields.
 type AccountPage struct {
@@ -46,13 +46,13 @@ type AccountSecurity struct {
 // policy applies to this person (it cannot be turned off). QR rows are "1"
 // (dark) and "0" modules; Codes are shown once.
 type TwoFactorPage struct {
-	Step          string              `json:"step"`
-	SignInOptions []core.SignInOption `json:"sign_in_options,omitempty"`
-	Required      bool                `json:"required"`
-	QR            []string            `json:"qr"`
-	Secret        string              `json:"secret"`
-	Codes         []string            `json:"codes"`
-	CodesLeft     int                 `json:"codes_left"`
+	Step          string                   `json:"step"`
+	SignInOptions []contracts.SignInOption `json:"sign_in_options,omitempty"`
+	Required      bool                     `json:"required"`
+	QR            []string                 `json:"qr"`
+	Secret        string                   `json:"secret"`
+	Codes         []string                 `json:"codes"`
+	CodesLeft     int                      `json:"codes_left"`
 }
 
 // TwoFactorChallengePage is the second sign-in step.

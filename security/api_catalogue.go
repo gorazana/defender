@@ -3,14 +3,14 @@ package security
 import (
 	"context"
 	"errors"
-	"github.com/gorazana/core/authz"
+	"strings"
+
 	corecontracts "github.com/gorazana/core/contracts"
 	coresecurity "github.com/gorazana/core/contracts/security"
 	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/defender/contracts"
 	"github.com/gorazana/defender/database/repositories"
 	"github.com/gorazana/defender/labels"
-	"strings"
 )
 
 type APIGrantCatalogue struct {
@@ -29,7 +29,7 @@ func NewAPIGrantCatalogue() *APIGrantCatalogue {
 	}}
 }
 func (c APIGrantCatalogue) Available(ctx context.Context, id uint) ([]coresecurity.Permission, error) {
-	if corecontracts.IdentityKindOf(id) != corecontracts.IdentityHuman {
+	if id == 0 {
 		return nil, nil
 	}
 	directory, err := c.Directory(ctx)
@@ -49,7 +49,7 @@ func (c APIGrantCatalogue) Available(ctx context.Context, id uint) ([]coresecuri
 	tenant := scope.From(ctx).Tenant != 0
 	result := []coresecurity.Permission{}
 	for _, permission := range user.EffectivePermissions() {
-		if !authz.ValidPermissionName(permission.Name, permission.Module) || permission.Module == "support" {
+		if !repositories.ValidPermissionName(permission.Name, permission.Module) || permission.Module == "support" {
 			continue
 		}
 		parts := strings.Split(permission.Name, ".")

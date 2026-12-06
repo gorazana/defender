@@ -25,6 +25,10 @@ func Module() module.Module {
 	catalogue, _ := fs.Sub(lang, "resources/lang")
 	return packageDescriptor{module.New(packageManifest,
 		&providers.AccessProvider{Catalogue: catalogue, Permissions: Permissions(), Routes: []func(route.Router){routes.Web, routes.Api}},
+		&providers.IdentityProvider{},
+		&providers.PermissionsProvider{},
+		&providers.CatalogueProvider{},
+		&providers.AccountsProvider{},
 		&providers.AccessReadSourcesProvider{},
 		&providers.AccessDataProvider{},
 		&providers.AccessPrivacyProvider{},

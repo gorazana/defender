@@ -2,7 +2,7 @@ package security
 
 import (
 	"context"
-	core "github.com/gorazana/core/contracts"
+
 	"github.com/gorazana/core/facades"
 	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/defender/contracts"
@@ -16,12 +16,12 @@ import (
 // are never retained by the singleton.
 type ExternalBridge struct{}
 
-var _ core.ExternalIdentities = ExternalBridge{}
+var _ contracts.ExternalIdentities = ExternalBridge{}
 
 func (ExternalBridge) service(ctx context.Context) (*usecases.External, error) {
 	var users contracts.UserRepository = repositories.NewUsers()
 	var roles contracts.RoleRepository = repositories.NewRoles()
-	var checker core.PermissionChecker = repositories.NewAuthorization()
+	var checker contracts.AccountPermissions = repositories.NewAuthorization()
 	if scope.From(ctx).Tenant != 0 {
 		u, r, _, c, e := repositories.NewMemberRepositories(ctx)
 		if e != nil {
@@ -36,14 +36,14 @@ func (ExternalBridge) service(ctx context.Context) (*usecases.External, error) {
 	sessions := &Sessions{}
 	return &usecases.External{Store: repositories.ExternalIdentities{}, Users: users, RolesStore: roles, Checker: checker, Session: sessions, Login: usecases.NewLogin(users, passwords, sessions), Hold: HoldExternalSignIn, Enrolment: ExternalEnrolment{}}, nil
 }
-func (b ExternalBridge) SignIn(ctx context.Context, id core.VerifiedExternalIdentity, p core.ExternalProviderPolicy) (core.ExternalSignIn, error) {
+func (b ExternalBridge) SignIn(ctx context.Context, id contracts.VerifiedExternalIdentity, p contracts.ExternalProviderPolicy) (contracts.ExternalSignIn, error) {
 	s, e := b.service(ctx)
 	if e != nil {
-		return core.ExternalSignIn{}, e
+		return contracts.ExternalSignIn{}, e
 	}
 	return s.SignIn(ctx, id, p)
 }
-func (b ExternalBridge) Links(ctx context.Context, id uint) ([]core.ExternalLink, error) {
+func (b ExternalBridge) Links(ctx context.Context, id uint) ([]contracts.ExternalLink, error) {
 	s, e := b.service(ctx)
 	if e != nil {
 		return nil, e
@@ -57,7 +57,7 @@ func (b ExternalBridge) Unlink(ctx context.Context, p, sub string) error {
 	}
 	return s.Unlink(ctx, p, sub)
 }
-func (b ExternalBridge) Roles(ctx context.Context) ([]core.ExternalRole, error) {
+func (b ExternalBridge) Roles(ctx context.Context) ([]contracts.ExternalRole, error) {
 	s, e := b.service(ctx)
 	if e != nil {
 		return nil, e
@@ -69,10 +69,10 @@ func (b ExternalBridge) Roles(ctx context.Context) ([]core.ExternalRole, error) 
 	return externalRoleChoices(ctx, roles), nil
 }
 
-func externalRoleChoices(ctx context.Context, roles []domain.Role) []core.ExternalRole {
-	choices := make([]core.ExternalRole, 0, len(roles))
+func externalRoleChoices(ctx context.Context, roles []domain.Role) []contracts.ExternalRole {
+	choices := make([]contracts.ExternalRole, 0, len(roles))
 	for _, role := range roles {
-		choices = append(choices, core.ExternalRole{ID: role.ID, Name: labels.RoleName(ctx, role.Name, role.DisplayName)})
+		choices = append(choices, contracts.ExternalRole{ID: role.ID, Name: labels.RoleName(ctx, role.Name, role.DisplayName)})
 	}
 	return choices
 }
@@ -83,10 +83,10 @@ func (b ExternalBridge) ValidateRole(ctx context.Context, id uint) error {
 	}
 	return s.ValidateRole(ctx, id)
 }
-func (b ExternalBridge) Policy(ctx context.Context) (core.SSOPolicy, error) {
+func (b ExternalBridge) Policy(ctx context.Context) (contracts.SSOPolicy, error) {
 	return repositories.ExternalIdentities{}.Policy(ctx)
 }
-func (b ExternalBridge) ConfigurePolicy(ctx context.Context, p core.SSOPolicy, n int) error {
+func (b ExternalBridge) ConfigurePolicy(ctx context.Context, p contracts.SSOPolicy, n int) error {
 	s, e := b.service(ctx)
 	if e != nil {
 		return e
@@ -100,14 +100,14 @@ func (b ExternalBridge) CheckProviderDisable(ctx context.Context, n int) error {
 	}
 	return s.CheckProviderDisable(ctx, n)
 }
-func (b ExternalBridge) ExportLinks(ctx context.Context, id uint) ([]core.ExternalLink, error) {
+func (b ExternalBridge) ExportLinks(ctx context.Context, id uint) ([]contracts.ExternalLink, error) {
 	return repositories.ExternalIdentities{}.Links(ctx, id)
 }
 func (b ExternalBridge) EraseLinks(ctx context.Context, id uint) error {
 	return repositories.ExternalIdentities{}.Erase(ctx, id)
 }
 
-func (b ExternalBridge) BreakGlassAccounts(ctx context.Context) ([]core.ExternalAccount, error) {
+func (b ExternalBridge) BreakGlassAccounts(ctx context.Context) ([]contracts.ExternalAccount, error) {
 	s, e := b.service(ctx)
 	if e != nil {
 		return nil, e

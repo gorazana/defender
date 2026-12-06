@@ -12,7 +12,6 @@ import (
 
 	contractshttp "github.com/goravel/framework/contracts/http"
 
-	corecontracts "github.com/gorazana/core/contracts"
 	"github.com/gorazana/core/facades"
 	corehttp "github.com/gorazana/core/http"
 	"github.com/gorazana/defender/contracts"
@@ -97,7 +96,7 @@ func selectedIDs(ctx contractshttp.Context) map[uint]bool {
 
 // canRead authorizes a read-only download outside the page shell.
 func canRead(ctx contractshttp.Context, ability string) contractshttp.Response {
-	if _, err := corehttp.UserID(ctx); err != nil {
+	if _, err := signedIn(ctx); err != nil {
 		return corehttp.UnauthorizedResponse(ctx, corehttp.ResponseOptions{Redirect: "/login", Namespace: "auth"})
 	}
 	if !facades.Gate(ctx).Allows(ability, nil) {
@@ -167,7 +166,7 @@ func returnedView(ctx contractshttp.Context, path string) listView {
 
 // actor authorizes a state-changing administration request.
 func actor(ctx contractshttp.Context, ability, back string) (uint, contractshttp.Response) {
-	userID, err := corehttp.UserID(ctx)
+	userID, err := signedIn(ctx)
 	if err != nil {
 		return 0, corehttp.UnauthorizedResponse(ctx, corehttp.ResponseOptions{Redirect: "/login", Namespace: "auth"})
 	}
@@ -202,7 +201,7 @@ func failure(ctx contractshttp.Context, err error, form, index string, old map[s
 		return corehttp.FailedResponse(ctx, contractshttp.StatusForbidden, corehttp.Text(ctx, "access.you_can_only_grant_access_that", nil), options)
 	case errors.Is(err, usecases.ErrProtectedAccess):
 		return corehttp.FailedResponse(ctx, contractshttp.StatusForbidden, corehttp.Text(ctx, "access.this_has_access_your_account_doesnt", nil), corehttp.ResponseOptions{Redirect: index, Namespace: adminNamespace})
-	case errors.Is(err, corecontracts.ErrSSORequired):
+	case errors.Is(err, contracts.ErrSSORequired):
 		return corehttp.FailedResponse(ctx, contractshttp.StatusConflict, corehttp.Text(ctx, "access.sso_break_glass_protected", nil), corehttp.ResponseOptions{Redirect: form, Namespace: adminNamespace})
 	case errors.Is(err, usecases.ErrSelfDeactivate):
 		return corehttp.FailedResponse(ctx, contractshttp.StatusConflict, corehttp.Text(ctx, "access.you_cant_deactivate_your_own_account", nil), corehttp.ResponseOptions{Redirect: form, Namespace: adminNamespace})

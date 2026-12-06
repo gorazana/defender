@@ -25,9 +25,35 @@ root (for development, `.testbench/app`), rather than from this package.
 Accounts, sign-in, sessions, roles, permissions and user administration for
 the landlord and, when Tenancy is installed, every tenant.
 
-## Go facade
+## Security ports
 
-Import `github.com/gorazana/defender/facades` and call `facades.Accounts()` in a booted app. The accessor resolves `security.landlord_accounts` and returns the `contracts.LandlordAccounts` lookup interface and an error.
+Defender implements core's four security ports (`core/contracts/security`,
+ADR-23 R39), each bound by its own provider that binds nothing else, so an
+application can select another implementation of any one of them in
+`config/core.go` (`core.capabilities`):
+
+| Port | Binding | Provider | Implementation |
+| --- | --- | --- | --- |
+| `security.Identity` | `security.identity` | `providers.IdentityProvider` | `security.Identity`: the realm's session guard; a bearer token is a `Service` actor, a tenant's active support session a `Support` actor |
+| `security.Permissions` | `security.permissions` | `providers.PermissionsProvider` | `security.Permissions`: whole-tenant grants (R44); `Where` is `(nil, true)` when allowed |
+| `security.Catalogue` | `security.catalogue` | `providers.CatalogueProvider` | `repositories.Catalogue`: `Sync` (owner check, label upsert; in a tenant the owner role receives each added permission) and `Prune` (grants first, 500 ids per statement, `permission_role` then `permission_user` then the rows) |
+| `security.Accounts` | `security.accounts` | `providers.AccountsProvider` | `security.Accounts`: `Find`, `ByEmail`, `Invite` (members with or without direct grants, tenant owners; no password crosses the port) |
+
+The realm is the tenant in scope: tenant 0 reads and writes the installation
+tables (`users`, `permissions`, …), a tenant its member tables through the
+tenant database. Core calls `Catalogue.Sync` from `modules:apply`
+(`authz.SyncCatalogues`) and `Prune` from `module:purge`; Gate abilities are
+defined by core (`authz.Register`), not by Defender.
+
+Defender's own account contracts (`MemberAccounts`, `AccountPersonLinks`,
+`ExternalIdentities`, `SignInOptions`, `PermissionDirectory`, automatic
+accounts) live in `github.com/gorazana/defender/contracts`.
+
+Test support: `testing/accounttest` (`Owner`, `Accept`, `SignIn`,
+`ResetPassword`) signs accounts in through Defender's real routes with links
+from captured mail; `testing/browsertest` (`Configure`, `Seed`) prepares the
+generated application's browser run, and `tests/e2e/sessions.setup.ts` signs
+each realm in once per run.
 
 ## Contents
 
@@ -92,7 +118,7 @@ When the application also installs Tenancy, prepare its account stores:
 
 ```bash
 go run . artisan tenant:migrate --all   # member_* tables in shared storage and every tenant
-go run . artisan tenant:permissions --all --grant-owner
+go run . artisan modules:apply          # syncs every catalogue through security.catalogue
 ```
 
 Open `/login` and sign in with the seed account. An account holding
@@ -207,9 +233,12 @@ Account storage and the `access.*` permission catalogue remain owned by Defender
   also adds `name`, `email`, `password`, `created_by` and `updated_by` when an
   earlier starter migration already created an empty `users` table without
   them.
-- The core `TenantAccounts` port provisions a tenant's first owner with the
-  `owner` role. It creates tenant-only grants and never copies landlord
-  administrator credentials or platform permissions. Later tenant account
+- `security.Accounts.Invite` with `Owner: true` (in the tenant's scope)
+  creates the tenant's owner, invited, with the `owner` role. The role holds
+  every permission of the tenant's catalogue, and `Catalogue.Sync` grants it
+  each permission it adds later. Nothing is copied from the installation
+  realm, and the owner chooses a password on the invitation page; owner
+  recovery is the normal password reset. Later tenant account
   administration reuses the same use cases and pages with scoped adapters.
 - Tenant transfers include password hashes and all grants.
 - Landlord and tenant use the same `/login`, `/account` and `/logout` paths on
@@ -220,8 +249,8 @@ Account storage and the `access.*` permission catalogue remain owned by Defender
 - `facades.Gate(ctx).Allows("access.users.view", nil)` checks role and direct
   grants. It denies missing grants, unknown abilities, a missing identity and
   lookup errors. There is no wildcard or role-name bypass.
-- Each catalogue permission becomes a Gate ability (`gates/permissions.go`).
-  The provider only wires the session, checker and log into it.
+- Core defines one Gate ability per declared permission (`authz.Register`)
+  and answers it through `security.permissions`, Defender's `Permissions`.
 - Checks read a permission set held for the current request or job attempt
   (`core/authz/permissionset`). One statement loads an actor's names per
   realm. Grants changed by another request apply from the next request or
@@ -818,8 +847,9 @@ curl -s -b reset.txt -c reset.txt -H "X-CSRF-TOKEN: $TOKEN" \
 | `access.permissions.create`, `.update`, `.delete` | Reserved for future catalogue tooling; grant nothing today |
 | `access.security_policy.manage` | Change the two-step verification policy settings |
 
-Core materializes installation declarations through `modules:apply`. Tenant
-catalogues are installed by `tenant:permissions`, using the tenant availability filter.
+Core materializes installation and tenant declarations through
+`modules:apply` (`authz.SyncCatalogues` → `security.catalogue`), using each
+catalogue's availability filter.
 
 ## Commands
 
@@ -835,12 +865,10 @@ uses these shared commands:
 | `db:seed --seeder=AccessDatabaseSeeder` | Roles → seed account, in order |
 | `db:seed --seeder=AccessRoleSeeder` | Creates `administrator` and `member` and grants permissions |
 | `db:seed --seeder=AccessUserSeeder` | Creates the `AUTH_SEED_*` account if missing and gives it `administrator`; never changes an existing name or password |
-| `tenant:permissions` | Installs every registered tenant catalogue, Access's included |
 
 ```bash
 go run . artisan modules:apply
 go run . artisan db:seed --seeder=AccessDatabaseSeeder
-go run . artisan tenant:permissions --tenant 1 --grant-owner   # one tenant, also grant its owner role
 ```
 
 How the seeders work:
@@ -921,8 +949,8 @@ return corehttp.SuccessResponse(ctx, contractshttp.Json{"data": report})
 ```
 
 - Names are `<module>.<resource>.<action>` with the first segment equal to
-  the registrar's owner. `core/authz.ValidPermissionName` checks the shape in
-  both the installation seeder and the tenant installer. Duplicate names and
+  the registrar's owner. Core's `security.Declarations` validator and
+  Defender's `Catalogue.Sync` check the shape. Duplicate names and
   conflicting ownership are rejected. `Label` holds the translation key;
   ownership comes from `module.For(app, owner)`.
 - Declare each name once. `security.TenantOnly` is the default;
@@ -931,12 +959,11 @@ return corehttp.SuccessResponse(ctx, contractshttp.Json{"data": report})
 - Providers contribute declarations to their application's registry.
   Installation seeders use declarations whose `Available` is not
   `security.TenantOnly`; tenant catalogues use those whose `Available` is not
-  `security.InstallationOnly`. Module seeders persist with
-  `core/authz.SeedPermissions`.
-- Register the Gate ability through the module's own lifecycle. The tenant
-  installer reads `security.Declarations`, so `tenant:permissions` also
-  installs newly declared permissions in existing tenants.
-- Access owns the persistence adapter behind the core permission checker.
+  `security.InstallationOnly`. `modules:apply` syncs them through
+  `security.catalogue` (core's `authz.SyncCatalogues`).
+- Core registers the Gate abilities; modules register none.
+- Defender owns the persistence behind `security.permissions` and
+  `security.catalogue`.
 
 ### Responses
 
@@ -963,30 +990,18 @@ singletons:
 | `contracts.PermissionRepository` | `access.permission_repository` | `repositories.NewPermissions()` |
 | `contracts.PasswordHasher` | `access.password_hasher` | `security.Passwords`, wrapping Goravel Hash |
 | `contracts.Session` | `access.session` | Stateless `security.Sessions` |
-| `core/contracts.PermissionChecker` | `security.permission_checker` | `security.SupportChecker` over the authorization repository |
-| `core/contracts.CurrentIdentity` | `security.current_identity` | The session adapter |
 | `core/contracts.WorkspaceActors` | `workspace.actors` | `security.SupportActors` over `repositories.WorkspaceActors`; also implements `WorkspaceActorNames` (batch names of active accounts, read through `ActorNames`) and `WorkspaceActorsByEmail` (`FindEachByEmail`, read through `ActorsByEmail`) |
-| `core/contracts.TenantAccounts` | `security.tenant_accounts` | `security.TenantAccounts` |
-| `core/contracts.LandlordAccounts`, `core/contracts.LandlordAccountDirectory` | `security.landlord_accounts` | `security.LandlordAccounts` |
-| `core/contracts.TenantPermissionInstaller` | `security.tenant_permissions` | `documents.MemberPermissions` |
-| `core/contracts.PermissionDirectory` | `access.permission_directory` | `repositories.PermissionDirectory` |
-| `core/contracts.ExternalIdentities` | `access.external_identities` | `security.ExternalBridge` |
+| `contracts.PermissionDirectory` | `access.permission_directory` | `repositories.PermissionDirectory` |
+| `contracts.ExternalIdentities` | `access.external_identities` | `security.ExternalBridge` |
+| `contracts.MemberAccounts` | `access.member_accounts` | Per-call member account use case |
 | API permission catalogue | `access.api_permission_catalogue` | `security.NewAPIGrantCatalogue()` |
 | HTTP controller | `access.controller` | Register, login, logout, current user, change password, recovery, devices, two-step verification |
 | Admin controller | `access.admin_controller` | User, role and permission administration |
 
-- The neutral `security.*` keys are the authoritative provider contracts.
-  Consumers use the binding constants in `core/contracts`.
-- `LandlordAccounts.LandlordUserID` finds active accounts for owner selection.
-  The additional `LandlordAccountDirectory.LandlordAccountsByID` capability
-  reads ID, name, email and status in batches of 500 IDs, always from the
-  landlord store even if the context has a tenant scope. Missing, deleted
-  and zero IDs are omitted. Inactive and invited accounts retain their
-  explicit status; legacy empty statuses become `active`. Errors return no
-  partial result, and password or grant columns are never selected. A
-  custom user repository must implement this additional batch capability;
-  otherwise directory reads return an error classified as `kernel/errs.Unavailable`,
-  while existing owner-email lookup remains available.
+- The four `security.*` ports are bound by their own providers (see
+  [Security ports](#security-ports)). `security.Accounts.Find` reads ID,
+  name, email and status of the realm in scope in batches of 500 IDs; unknown
+  IDs are omitted and password or grant columns are never selected.
 - `FindEachByEmail` answers like `FindByEmail` for many addresses: it reads
   the realm's accounts in one statement per 500 addresses, selecting only
   ID, name, email and status. An address matches only the whole stored
@@ -1008,9 +1023,7 @@ singletons:
   translation catalogue, the `access.users` search provider, audit and
   notification types, the two policy settings, the session-pruning job and the
   lifecycle in `providers/lifecycle.go`.
-- `TenantPermissionInstaller` is bound by `AccessProvider`, so generated
-  tenant modules can install their catalogues without Documentation.
-  `AccessReadSourcesProvider`, `AccessDataProvider` and
+- `AccessReadSourcesProvider`, `AccessDataProvider` and
   `AccessPrivacyProvider` implement `module.Integration`. Their `Integrates()`
   declarations name optional manifest requirements. `Registry.Providers` omits
   the whole provider when its registry capability is unavailable; a selected
@@ -1020,16 +1033,12 @@ singletons:
   provider. Custom personal-data registration calls `AccountPersonalData(app)`
   with the owning application; its account-person unlink callback resolves
   through that application and preserves typed operation errors.
-- The same port removes a module's catalogue for `module:purge`.
-  `Prunable(ctx, module)` counts the permission rows that module owns in the
-  organisation in `ctx` and the role and user grants that name them;
-  `Prune(ctx, module)` deletes them in one transaction, grants first.
-  Ownership is the row's `module` column, so another module's permissions
-  stay, and every statement is constrained to the organisation in scope, so
-  another organisation in a shared store keeps its rows. Access's own and
-  Tenancy's catalogues are refused. The landlord half is
-  `core/authz.PrunablePermissions` and `PrunePermissions`, on `permissions`,
-  `permission_role` and `permission_user`. Both are idempotent.
+- `security.catalogue`'s `Prune(ctx, module, keep, apply)` removes a
+  module's permissions not in `keep` from the realm in `ctx` with every role
+  and direct grant naming them, in one transaction, grants first; with
+  `apply == false` it only counts. Ownership is the row's `module` column, so
+  another module's permissions stay, and every tenant statement is
+  constrained to the tenant in scope.
 - Core lifecycle ordering, phases and seeder finalisation are described in
   [core/module](https://github.com/gorazana/core/blob/main/module/README.md).
 

@@ -3,9 +3,10 @@ package documents
 import (
 	"context"
 	"slices"
-	"github.com/gorazana/core/facades"
 	"strconv"
 	"strings"
+
+	"github.com/gorazana/core/facades"
 
 	corecontracts "github.com/gorazana/core/contracts"
 	"github.com/gorazana/defender/contracts"
@@ -61,7 +62,7 @@ func (s source) projection(ctx context.Context, actor corecontracts.DataActor, u
 	if err != nil || !allowed {
 		return nil, nil, err
 	}
-	links, err := facades.Resolve[corecontracts.AccountPersonLinks](corecontracts.AccountPersonLinksBinding)
+	links, err := facades.Resolve[contracts.AccountPersonLinks](contracts.AccountPersonLinksBinding)
 	if err != nil || links == nil {
 		return nil, nil, nil
 	}

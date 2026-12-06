@@ -9,6 +9,9 @@ import (
 	"slices"
 	"testing"
 
+	coresecurity "github.com/gorazana/core/contracts/security"
+	"github.com/gorazana/defender/security"
+
 	frameworkconfig "github.com/goravel/framework/config"
 	"github.com/goravel/framework/contracts/binding"
 	"github.com/goravel/framework/contracts/foundation"
@@ -31,8 +34,8 @@ type accessIntegrationCase struct {
 func accessIntegrations() []accessIntegrationCase {
 	return []accessIntegrationCase{
 		{"privacy", corecontracts.PrivacyRegistryBinding, &AccessPrivacyProvider{}, nil},
-		{"data", corecontracts.DataRegistryBinding, &AccessDataProvider{}, []string{corecontracts.PermissionCheckerBinding, contracts.PasswordHasherBinding}},
-		{"read sources", corecontracts.ReadSourceRegistryBinding, &AccessReadSourcesProvider{}, []string{corecontracts.PermissionCheckerBinding}},
+		{"data", corecontracts.DataRegistryBinding, &AccessDataProvider{}, []string{coresecurity.PermissionsBinding, contracts.PasswordHasherBinding}},
+		{"read sources", corecontracts.ReadSourceRegistryBinding, &AccessReadSourcesProvider{}, []string{coresecurity.PermissionsBinding}},
 	}
 }
 
@@ -86,9 +89,9 @@ func TestAccessIntegrationSelectionPreservesRegistrations(t *testing.T) {
 					ports := &accessIntegrationPorts{values: map[string]any{}}
 					for _, name := range tc.required {
 						switch name {
-						case corecontracts.PermissionCheckerBinding:
+						case coresecurity.PermissionsBinding:
 							ports.values[name] = &struct {
-								corecontracts.PermissionChecker
+								coresecurity.Permissions
 							}{}
 						case contracts.PasswordHasherBinding:
 							ports.values[name] = &struct{ contracts.PasswordHasher }{}
@@ -170,8 +173,8 @@ func TestAccessIntegrationSelectionPreservesRegistrations(t *testing.T) {
 							t.Fatal("account read source changed")
 						}
 						checker, err := accounts.Checker()
-						if err != nil || checker != ports.values[corecontracts.PermissionCheckerBinding] {
-							t.Fatal("source permission checker is not owned by this app")
+						if _, internal := checker.(security.AccountChecker); err != nil || !internal {
+							t.Fatal("source permission checker is not Defender's account checker")
 						}
 					}
 				})
@@ -183,16 +186,9 @@ func TestAccessIntegrationSelectionPreservesRegistrations(t *testing.T) {
 func TestIntegrationAccountCallbacksStayWithTheirApplication(t *testing.T) {
 	first, second := fakes.App(t), fakes.App(t)
 	for _, app := range []foundation.Application{first, second} {
-		checker := &struct {
-			corecontracts.PermissionChecker
-		}{}
 		passwords := &struct{ contracts.PasswordHasher }{}
-		app.Instance(corecontracts.PermissionCheckerBinding, checker)
 		app.Instance(contracts.PasswordHasherBinding, passwords)
 		accounts := integrationAccounts(app)
-		if got, err := accounts.Checker(); err != nil || got != checker {
-			t.Fatal("permission callback crossed applications")
-		}
 		if got, err := accounts.Passwords(); err != nil || got != passwords {
 			t.Fatal("password callback crossed applications")
 		}

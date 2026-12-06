@@ -1,12 +1,12 @@
 package props
 
-import core "github.com/gorazana/core/contracts"
+import "github.com/gorazana/defender/contracts"
 
 // AuthPage identifies the public form; safe old input/errors are shared props.
 type AuthPage struct {
-	SignInOptions       []core.SignInOption `json:"sign_in_options,omitempty"`
-	RegistrationEnabled bool                `json:"registrationEnabled"`
-	Registration        bool                `json:"registration"`
+	SignInOptions       []contracts.SignInOption `json:"sign_in_options,omitempty"`
+	RegistrationEnabled bool                     `json:"registrationEnabled"`
+	Registration        bool                     `json:"registration"`
 }
 
 // RecoveryPage is the forgotten-password and new-password forms. Valid is

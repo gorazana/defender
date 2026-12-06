@@ -4,10 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	coresecurity "github.com/gorazana/core/contracts/security"
 	"path/filepath"
 	"testing"
 	"time"
+
+	coresecurity "github.com/gorazana/core/contracts/security"
 
 	contractsdatabase "github.com/goravel/framework/contracts/database"
 	contractsorm "github.com/goravel/framework/contracts/database/orm"
@@ -19,7 +20,6 @@ import (
 	gormio "gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
-	corecontracts "github.com/gorazana/core/contracts"
 	coredatabase "github.com/gorazana/core/database"
 	coredomain "github.com/gorazana/core/domain"
 	"github.com/gorazana/core/kernel/scope"
@@ -181,103 +181,6 @@ func TestTenantRepositoriesIsolateIdentitiesAndGrants(t *testing.T) {
 	}
 	if allowed, err := gb.Allows(b, bob.ID, "access.users.view"); err != nil || allowed {
 		t.Fatalf("deleted user still grants: %v %v", allowed, err)
-	}
-}
-func TestTenantProvisionOwnerAndCatalogueAreExplicit(t *testing.T) {
-	p, a, b := memberTestDB(t)
-	defs := []coresecurity.Permission{{Name: "access.dashboard.view"}, {Name: "access.users.view"}}
-	u := &domain.User{Name: "Owner", Email: "owner@example.test", PasswordHash: "hash"}
-	id, err := provisionTenantOwner(p.tenant(a), defs, u)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if id == 0 {
-		t.Fatal("zero owner")
-	}
-	if _, err = provisionTenantOwner(p.tenant(a), defs, &domain.User{Name: "Replacement", Email: u.Email, PasswordHash: "replaced"}); err == nil {
-		t.Fatal("owner provisioning repeated")
-	}
-	users, _, perms, gate, _ := p.open(a)
-	read, err := users.Get(a, id)
-	if err != nil || read.PasswordHash != "hash" {
-		t.Fatal("owner password changed")
-	}
-	for _, d := range defs {
-		if ok, err := gate.Allows(a, id, d.Name); err != nil || !ok {
-			t.Fatalf("owner grant %s: %v %v", d.Name, ok, err)
-		}
-	}
-	n, _ := perms.Count(a)
-	if n != 2 {
-		t.Fatalf("catalogue count %d", n)
-	}
-	if err = ensureMemberCatalogue(p.tenant(a), []coresecurity.Permission{{Name: "tenancy.tenants.update"}}); err == nil {
-		t.Fatal("platform permission accepted")
-	}
-	other, _, _, _, _ := p.open(b)
-	if n, _ := other.Count(b); n != 0 {
-		t.Fatal("provisioned another tenant")
-	}
-	if _, _, _, _, err = NewMemberRepositories(context.Background()); err == nil {
-		t.Fatal("unscoped constructor accepted")
-	}
-}
-
-// PWD-01: an owner reset in one tenant never touches another tenant's owner,
-// even with the same email and identifiers; it flags the owner and ends only
-// that owner's sessions.
-func TestTenantOwnerResetStaysInItsTenant(t *testing.T) {
-	p, a, b := memberTestDB(t)
-	defs := []coresecurity.Permission{{Name: "access.users.view"}}
-	if _, err := resetTenantOwnerPassword(p.tenant(a), "hash-x"); !errors.Is(err, corecontracts.ErrTenantOwnerMissing) {
-		t.Fatalf("reset without an owner: %v", err)
-	}
-	idA, err := provisionTenantOwner(p.tenant(a), defs, &domain.User{Name: "Owner A", Email: "owner@example.test", PasswordHash: "hash-a", PasswordChangeRequired: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	idB, err := provisionTenantOwner(p.tenant(b), defs, &domain.User{Name: "Owner B", Email: "owner@example.test", PasswordHash: "hash-b"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	owner, err := tenantOwner(p.tenant(a))
-	if err != nil || owner.ID != idA || !owner.PasswordChangeRequired {
-		t.Fatalf("owner A = %#v %v", owner, err)
-	}
-	for _, ctx := range []context.Context{a, b} {
-		p.exec(t, `INSERT INTO member_account_sessions(tenant_id,id,user_id,created_at,last_seen_at)VALUES(?,?,?,1,1)`, map[context.Context]uint{a: 1, b: 2}[ctx], "s", map[context.Context]uint{a: idA, b: idB}[ctx])
-	}
-	ub, _, _, _, _ := p.open(b)
-	if required, err := ub.PasswordChangeRequired(b, idB); err != nil || required {
-		t.Fatalf("owner B flagged before any reset: %v %v", required, err)
-	}
-	reset, err := resetTenantOwnerPassword(p.tenant(b), "hash-b2")
-	if err != nil || reset.ID != idB || !reset.PasswordChangeRequired {
-		t.Fatalf("reset B = %#v %v", reset, err)
-	}
-	ua, _, _, _, _ := p.open(a)
-	if read, _ := ua.Get(a, idA); read.PasswordHash != "hash-a" {
-		t.Fatal("tenant B's reset changed tenant A's owner")
-	}
-	if read, _ := ub.Get(b, idB); read.PasswordHash != "hash-b2" || !read.PasswordChangeRequired {
-		t.Fatalf("owner B after reset = %#v", read)
-	}
-	var open int
-	if err := p.orm.Raw(`SELECT COUNT(*) FROM member_account_sessions WHERE ended_at IS NULL AND tenant_id = 1`).Scan(&open).Error; err != nil || open != 1 {
-		t.Fatalf("tenant A sessions ended: %d %v", open, err)
-	}
-	if err := p.orm.Raw(`SELECT COUNT(*) FROM member_account_sessions WHERE ended_at IS NULL AND tenant_id = 2`).Scan(&open).Error; err != nil || open != 0 {
-		t.Fatalf("owner B kept a session: %d %v", open, err)
-	}
-	// Choosing their own password clears the flag in that tenant only.
-	if err := ub.UpdatePassword(b, idB, "hash-b3", idB, false); err != nil {
-		t.Fatal(err)
-	}
-	if required, _ := ub.PasswordChangeRequired(b, idB); required {
-		t.Fatal("flag kept after the owner chose a password")
-	}
-	if required, _ := ua.PasswordChangeRequired(a, idA); !required {
-		t.Fatal("tenant B's change cleared tenant A's flag")
 	}
 }
 
@@ -526,36 +429,5 @@ func TestTenantBulkWritesStayInScope(t *testing.T) {
 	var assigned int
 	if err := p.orm.Raw("SELECT COUNT(*) FROM member_role_user WHERE tenant_id = 1 AND role_id = ?", role.ID).Scan(&assigned).Error; err != nil || assigned != 3 {
 		t.Fatalf("assignments %d %v", assigned, err)
-	}
-}
-
-// An owner role with no holder (its holder deleted) no longer blocks
-// provisioning: the new account takes the existing role (R3-REVIEW).
-func TestTenantProvisionOwnerReusesUnheldOwnerRole(t *testing.T) {
-	p, a, _ := memberTestDB(t)
-	defs := []coresecurity.Permission{{Name: "access.users.view"}}
-	first, err := provisionTenantOwner(p.tenant(a), defs, &domain.User{Name: "Owner", Email: "owner@example.test", PasswordHash: "hash"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	users, _, _, gate, _ := p.open(a)
-	if err = users.Delete(a, first); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = tenantOwner(p.tenant(a)); !errors.Is(err, corecontracts.ErrTenantOwnerMissing) {
-		t.Fatalf("owner after delete: %v", err)
-	}
-	second, err := provisionTenantOwner(p.tenant(a), defs, &domain.User{Name: "Second", Email: "second@example.test", PasswordHash: "hash-2"})
-	if err != nil {
-		t.Fatalf("unheld owner role blocked provisioning: %v", err)
-	}
-	if owner, err := tenantOwner(p.tenant(a)); err != nil || owner.ID != second {
-		t.Fatalf("owner %v %v", owner, err)
-	}
-	if ok, err := gate.Allows(a, second, "access.users.view"); err != nil || !ok {
-		t.Fatalf("owner grant: %v %v", ok, err)
-	}
-	if _, err = provisionTenantOwner(p.tenant(a), defs, &domain.User{Name: "Third", Email: "third@example.test", PasswordHash: "hash-3"}); !errors.Is(err, corecontracts.ErrTenantOwnerExists) {
-		t.Fatalf("held owner role: %v", err)
 	}
 }

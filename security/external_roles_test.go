@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gorazana/defender/contracts"
+
 	foundationcontract "github.com/goravel/framework/contracts/foundation"
 	"github.com/goravel/framework/foundation"
 
@@ -91,7 +93,7 @@ func TestExternalRoleLabelsPreserveIDsAndRawRecords(t *testing.T) {
 				t.Fatal(err)
 			}
 			got := externalRoleChoices(ctx, roles)
-			want := []corecontracts.ExternalRole{{ID: 9, Name: tc.want}}
+			want := []contracts.ExternalRole{{ID: 9, Name: tc.want}}
 			if !reflect.DeepEqual(got, want) {
 				t.Fatalf("external role choices = %#v; want %#v", got, want)
 			}

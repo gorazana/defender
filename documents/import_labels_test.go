@@ -20,6 +20,7 @@ import (
 	corecontracts "github.com/gorazana/core/contracts"
 	coredatabase "github.com/gorazana/core/database"
 	"github.com/gorazana/core/kernel/scope"
+	"github.com/gorazana/defender/contracts"
 	"github.com/gorazana/defender/database/entities"
 )
 
@@ -121,7 +122,7 @@ func importReviewFixture(t *testing.T, grantOwner bool) (*Accounts, *gormio.DB, 
 	previous := foundation.App
 	foundation.App = importReviewApp{db: db}
 	t.Cleanup(func() { foundation.App = previous })
-	accounts := &Accounts{Checker: func() (corecontracts.PermissionChecker, error) { return importReviewChecker{}, nil }}
+	accounts := &Accounts{Checker: func() (contracts.AccountPermissions, error) { return importReviewChecker{}, nil }}
 	ctx := scope.WithTenant(context.Background(), 1)
 	return accounts, db, ctx
 }

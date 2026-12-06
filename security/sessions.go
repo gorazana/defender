@@ -6,7 +6,6 @@ import (
 
 	contractshttp "github.com/goravel/framework/contracts/http"
 	frameworksession "github.com/goravel/framework/session"
-	corecontracts "github.com/gorazana/core/contracts"
 	"github.com/gorazana/core/facades"
 	corehttp "github.com/gorazana/core/http"
 	"github.com/gorazana/core/kernel/scope"
@@ -24,9 +23,6 @@ type Sessions struct{}
 var _ contracts.Session = (*Sessions)(nil)
 
 func (*Sessions) Login(ctx context.Context, userID uint) error {
-	if corecontracts.IdentityKindOf(userID) != corecontracts.IdentityHuman {
-		return contracts.ErrUserNotFound
-	}
 	if scope.From(ctx).Tenant != 0 {
 		return (&MemberSessions{}).Login(ctx, userID)
 	}
@@ -76,7 +72,7 @@ func (*Sessions) UserID(ctx context.Context) (uint, error) {
 		return id, err
 	}
 	id, err := parseGuardID(raw)
-	if err != nil || corecontracts.IdentityKindOf(id) != corecontracts.IdentityHuman {
+	if err != nil {
 		return 0, contracts.ErrUserNotFound
 	}
 	// Guard.ID only reads the session value; confirm the persisted account is

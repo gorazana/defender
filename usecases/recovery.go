@@ -330,3 +330,7 @@ func (r *Recovery) Accept(ctx context.Context, token, password string) (*domain.
 	user.Status = domain.StatusActive
 	return user, nil
 }
+
+// RandomSecret is an unusable password for an invited account: it is hashed
+// and discarded, so nobody can sign in until the invitation is accepted.
+func RandomSecret() (string, error) { return randomText(32) }
