@@ -157,7 +157,7 @@ func (c *Controller) CurrentUser(ctx contractshttp.Context) contractshttp.Respon
 	if err != nil {
 		return corehttp.WorkspaceFailure(ctx, err)
 	}
-	pageProps := props.AccountPage{Name: user.Name, Email: user.Email, Roles: []props.AccountRoleView{}, Permissions: []props.AccountPermissionGroup{}, CanViewDashboard: facades.Gate(ctx).Allows("access.dashboard.view", nil),
+	pageProps := props.AccountPage{Name: user.Name, Email: user.Email, Roles: []props.AccountRoleView{}, Permissions: []props.AccountPermissionGroup{}, CanViewDashboard: facades.Gate(ctx).Allows("core.home.view", nil),
 		Security: props.AccountSecurity{ExternalLinksURL: "/api/account/external-identities", EmailVerified: user.EmailVerifiedAt != nil, PasswordChangedAt: isoTime(user.PasswordChangedAt), LastSignInAt: isoTime(user.LastSignInAt),
 			TwoFactor: user.TwoFactorAt != nil, TwoFactorURL: "/account/two-factor", TwoFactorRequired: security.EnrolmentRequired(ctx)}}
 	registry, err := module.Of(facades.App())
@@ -259,7 +259,7 @@ func loginDestination(ctx contractshttp.Context) string {
 	if required, err := security.PasswordChangeRequired(ctx); err == nil && required {
 		return middleware.PasswordChangePath
 	}
-	if facades.Gate(ctx).Allows("access.dashboard.view", nil) {
+	if facades.Gate(ctx).Allows("core.home.view", nil) {
 		return "/dashboard"
 	}
 	return "/account"

@@ -96,7 +96,7 @@ go run . artisan tenant:permissions --all --grant-owner
 ```
 
 Open `/login` and sign in with the seed account. An account holding
-`access.dashboard.view` lands on the workspace home at `/dashboard`; any
+`core.home.view` lands on the workspace home at `/dashboard`; any
 other account lands on `/account`, and a direct request for `/dashboard`
 returns HTTP 403. The seed account receives the `administrator` role, which
 holds every registered permission, so it can open Users, Roles and
@@ -669,7 +669,7 @@ routes.account_sessions.revoke.form({ id: 9 })              // { action: '/accou
 ## Routes
 
 All routes use `core/http.SecurityHeaders()`. The `/dashboard` workspace home
-is a core route (`core.workspace.home`) that requires `access.dashboard.view`.
+is a core route (`core.workspace.home`) that requires `core.home.view`.
 
 ### Sign-in and account
 
@@ -802,7 +802,8 @@ curl -s -b reset.txt -c reset.txt -H "X-CSRF-TOKEN: $TOKEN" \
 
 | Name | Meaning |
 | --- | --- |
-| `access.dashboard.view` | Open the workspace home (`/dashboard`) |
+| `core.home.view` | Open the workspace home (`/dashboard`); declared by Core |
+| `access.dashboard.view` | Previous Home permission; the step-5 upgrade copies its existing role and direct-user grants to `core.home.view` |
 | `access.users.view` | List, view and export accounts |
 | `access.users.create` | Create accounts |
 | `access.users.update` | Edit accounts, change status, reset passwords, bulk actions |

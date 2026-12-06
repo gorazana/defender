@@ -463,7 +463,7 @@ func TestWorkspaceAndUserAdministration(t *testing.T) {
 	}
 
 	// A limited role: workspace access and read-only user directory.
-	permissions := ids(t, app, &entities.Permission{}, "name", "access.dashboard.view", "access.users.view")
+	permissions := ids(t, app, &entities.Permission{}, "name", "core.home.view", "access.users.view")
 	expect(t, admin.post("/admin/roles", url.Values{"name": {"Not Valid"}, "display_name": {"Bad"}}), http.StatusSeeOther, "/admin/roles/create")
 	response = admin.post("/admin/roles", url.Values{"name": {"office_viewer"}, "display_name": {"Office viewer"}, "description": {"Reads the user directory"}, "permissions[]": permissions})
 	expect(t, response, http.StatusSeeOther, "/admin/roles")
@@ -639,7 +639,7 @@ func TestWorkspaceAndUserAdministration(t *testing.T) {
 	expect(t, response, http.StatusForbidden, "")
 
 	// Admin edits the clerk: role removed, direct grant added.
-	expect(t, admin.post("/admin/users/"+clerkID, url.Values{"name": {"Office Clerk"}, "email": {"clerk@example.test"}, "permissions[]": ids(t, app, &entities.Permission{}, "name", "access.dashboard.view")}), http.StatusSeeOther, "/admin/users")
+	expect(t, admin.post("/admin/users/"+clerkID, url.Values{"name": {"Office Clerk"}, "email": {"clerk@example.test"}, "permissions[]": ids(t, app, &entities.Permission{}, "name", "core.home.view")}), http.StatusSeeOther, "/admin/users")
 	response, _ = clerk.get("/admin/users")
 	expect(t, response, http.StatusForbidden, "")
 	response, _ = clerk.get("/dashboard")
@@ -649,8 +649,11 @@ func TestWorkspaceAndUserAdministration(t *testing.T) {
 	if accountPage.Component != "access/auth/Account" {
 		t.Fatalf("account component = %s", accountPage.Component)
 	}
+	if accountPage.Props["can_view_dashboard"] != true || accountPage.Props["dashboard_url"] != "/dashboard" {
+		t.Fatal("account did not advertise its granted Core Home route")
+	}
 	accountJSON, _ := json.Marshal(accountPage.Props)
-	if !strings.Contains(string(accountJSON), "clerk@example.test") || !strings.Contains(string(accountJSON), "access.dashboard.view") {
+	if !strings.Contains(string(accountJSON), "clerk@example.test") || !strings.Contains(string(accountJSON), "core.home.view") {
 		t.Fatal("account details or effective permissions missing")
 	}
 	if strings.Contains(string(accountJSON), password) || strings.Contains(string(accountJSON), "password_hash") {

@@ -44,7 +44,7 @@ func TestAuthorizationSeedingRelationsAndBackendLogin(t *testing.T) {
 	}
 	app := accessfixture.Boot(t, func(router route.Router) {
 		router.Get("/_test/shared-gate", func(ctx contractshttp.Context) contractshttp.Response {
-			if facades.Gate(ctx).Allows("access.dashboard.view", nil) {
+			if facades.Gate(ctx).Allows("core.home.view", nil) {
 				return ctx.Response().Success().String("allowed")
 			}
 			return ctx.Response().String(403, "denied")
@@ -251,7 +251,7 @@ func TestAuthorizationSeedingRelationsAndBackendLogin(t *testing.T) {
 		if sample.ID == 0 || !facades.Hash().Check(password, sample.Password) || len(sample.Roles) != 0 || len(sample.Permissions) != 0 {
 			t.Fatal("factory password override, persistence or unprivileged defaults failed")
 		}
-		if allowed(t, repositories.NewAuthorization(), sample.ID, "access.dashboard.view") {
+		if allowed(t, repositories.NewAuthorization(), sample.ID, "core.home.view") {
 			t.Fatal("factory granted dashboard access")
 		}
 	}
@@ -329,7 +329,7 @@ func TestAuthorizationSeedingRelationsAndBackendLogin(t *testing.T) {
 	if admin.PasswordHash != originalHash || admin.Name != "Sample administrator" || admin.Roles[0].DisplayName != "Administrator" {
 		t.Fatal("targeted seeding replaced existing credentials or account name")
 	}
-	if !allowed(t, access, admin.ID, "access.dashboard.view") || !allowed(t, access, admin.ID, "reports.definitions.view") || len(admin.Roles) != 1 || len(admin.EffectivePermissions()) != len(expectedNames) {
+	if !allowed(t, access, admin.ID, "core.home.view") || !allowed(t, access, admin.ID, "reports.definitions.view") || len(admin.Roles) != 1 || len(admin.EffectivePermissions()) != len(expectedNames) {
 		t.Fatalf("inherited/module grants missing: %#v", admin)
 	}
 	for _, permission := range admin.EffectivePermissions() {
@@ -437,7 +437,7 @@ func TestAuthorizationSeedingRelationsAndBackendLogin(t *testing.T) {
 		t.Fatal(err)
 	}
 	accountHTML := string(accountJSON)
-	if account.Component != "access/auth/Account" || !strings.Contains(accountHTML, "reports.definitions.view") || !strings.Contains(accountHTML, "access.dashboard.view") {
+	if account.Component != "access/auth/Account" || !strings.Contains(accountHTML, "reports.definitions.view") || !strings.Contains(accountHTML, "core.home.view") {
 		t.Fatalf("account access summary failed: %s", account.Component)
 	}
 	if strings.Contains(accountHTML, password) || strings.Contains(accountHTML, admin.PasswordHash) {
@@ -446,7 +446,7 @@ func TestAuthorizationSeedingRelationsAndBackendLogin(t *testing.T) {
 
 	// Revocation takes effect immediately; the role name does not bypass it.
 	var permission entities.Permission
-	if err := app.MakeOrm().Query().Where("name = ?", "access.dashboard.view").FirstOrFail(&permission); err != nil {
+	if err := app.MakeOrm().Query().Where("name = ?", "core.home.view").FirstOrFail(&permission); err != nil {
 		t.Fatal(err)
 	}
 	var role entities.Role
@@ -466,6 +466,20 @@ func TestAuthorizationSeedingRelationsAndBackendLogin(t *testing.T) {
 	if sharedDenied.StatusCode != 403 {
 		t.Fatal("Gate kept a revoked permission")
 	}
+	// The previous Access grant is still held; it must not advertise or
+	// redirect to Home after Core's actual Home right is revoked.
+	withoutHome := inertiatest.Visit(t, inertiatest.DoerFunc(func(req *http.Request) (*http.Response, error) {
+		req.AddCookie(cookie)
+		return app.MakeRoute().Test(req)
+	}), "/account", "example.com")
+	if _, hasHomeURL := withoutHome.Props["dashboard_url"]; withoutHome.Props["can_view_dashboard"] != false || hasHomeURL {
+		t.Fatal("account advertised Home without its Core grant")
+	}
+	revisitLogin := request("GET", "/login", "", cookie, "")
+	body(revisitLogin)
+	if revisitLogin.StatusCode != http.StatusFound || revisitLogin.Header.Get("Location") != "/account" {
+		t.Fatal("old Access permission redirected to Home without its Core grant")
+	}
 	// A direct permission_user grant independently restores access.
 	var user entities.User
 	if err := app.MakeOrm().Query().Where("id = ?", admin.ID).FirstOrFail(&user); err != nil {
@@ -475,7 +489,7 @@ func TestAuthorizationSeedingRelationsAndBackendLogin(t *testing.T) {
 		t.Fatal(err)
 	}
 	direct, err := users.FindByID(context.Background(), admin.ID)
-	if err != nil || !allowed(t, access, direct.ID, "access.dashboard.view") {
+	if err != nil || !allowed(t, access, direct.ID, "core.home.view") {
 		t.Fatalf("direct grant missing: %v", err)
 	}
 	restored := request("GET", "/dashboard", "", cookie, "")
@@ -484,7 +498,7 @@ func TestAuthorizationSeedingRelationsAndBackendLogin(t *testing.T) {
 		t.Fatalf("direct grant backend=%d", restored.StatusCode)
 	}
 	var directPermissions []entities.Permission
-	if err := app.MakeOrm().Query().With("Users").Where("name = ?", "access.dashboard.view").Get(&directPermissions); err != nil {
+	if err := app.MakeOrm().Query().With("Users").Where("name = ?", "core.home.view").Get(&directPermissions); err != nil {
 		t.Fatal(err)
 	}
 	if len(directPermissions) != 1 || len(directPermissions[0].Users) != 1 {
@@ -495,7 +509,7 @@ func TestAuthorizationSeedingRelationsAndBackendLogin(t *testing.T) {
 	body(registerPage)
 	token = registerPage.Header.Get("X-Csrf-Token")
 	// Registration cannot smuggle roles or permissions into a privileged account.
-	register := request("POST", "/register", url.Values{"name": {"Regular user"}, "email": {"regular@example.test"}, "password": {password}, "password_confirmation": {password}, "roles": {"administrator"}, "permissions": {"access.dashboard.view"}}.Encode(), cookie, token)
+	register := request("POST", "/register", url.Values{"name": {"Regular user"}, "email": {"regular@example.test"}, "password": {password}, "password_confirmation": {password}, "roles": {"administrator"}, "permissions": {"core.home.view"}}.Encode(), cookie, token)
 	for _, renewed := range register.Cookies() {
 		if renewed.Name == cookie.Name && renewed.Value != "" {
 			cookie = renewed
@@ -524,7 +538,7 @@ func TestAuthorizationSeedingRelationsAndBackendLogin(t *testing.T) {
 		t.Fatalf("regular login = %d %q", regularLogin.StatusCode, regularLogin.Header.Get("Location"))
 	}
 	regular, err := users.FindByEmail(context.Background(), "regular@example.test")
-	if err != nil || allowed(t, access, regular.ID, "access.dashboard.view") || len(regular.Roles) != 0 {
+	if err != nil || allowed(t, access, regular.ID, "core.home.view") || len(regular.Roles) != 0 {
 		t.Fatalf("registration escalated access: %v", err)
 	}
 	ordinary := request("GET", "/dashboard", "", cookie, "")
