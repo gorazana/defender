@@ -3,6 +3,7 @@ package authorization_test
 import (
 	"encoding/json"
 	contractshttp "github.com/goravel/framework/contracts/http"
+	"github.com/goravel/framework/contracts/route"
 	"github.com/gorazana/core/authz"
 	corecontracts "github.com/gorazana/core/contracts"
 	coresecurity "github.com/gorazana/core/contracts/security"
@@ -41,7 +42,31 @@ func TestAuthorizationSeedingRelationsAndBackendLogin(t *testing.T) {
 		config.Add(key, value)
 		t.Cleanup(func() { config.Add(key, previous) })
 	}
-	app := accessfixture.Boot(t)
+	app := accessfixture.Boot(t, func(router route.Router) {
+		router.Get("/_test/shared-gate", func(ctx contractshttp.Context) contractshttp.Response {
+			if facades.Gate(ctx).Allows("access.dashboard.view", nil) {
+				return ctx.Response().Success().String("allowed")
+			}
+			return ctx.Response().String(403, "denied")
+		})
+		router.Get("/_test/response/{kind}", func(ctx contractshttp.Context) contractshttp.Response {
+			switch ctx.Request().Route("kind") {
+			case "failed":
+				return corehttp.FailedResponse(ctx, 418, "")
+			case "error":
+				return corehttp.ErrorResponse(ctx, errors.New("sensitive-database-details"))
+			default:
+				return corehttp.NoContentResponse(ctx)
+			}
+		})
+		router.Get("/_test/session-mark", func(ctx contractshttp.Context) contractshttp.Response {
+			ctx.Request().Session().Put("old-private-state", "must-disappear")
+			return ctx.Response().Success().String("ok")
+		})
+		router.Get("/_test/session-check", func(ctx contractshttp.Context) contractshttp.Response {
+			return ctx.Response().Success().String("%v", ctx.Request().Session().Get("old-private-state", "empty"))
+		})
+	})
 	accessfixture.InstallLocalisation(t, app)
 	// These capabilities must resolve with Defender as the only feature module.
 	for key, accepts := range map[string]func(any) bool{
@@ -92,29 +117,6 @@ func TestAuthorizationSeedingRelationsAndBackendLogin(t *testing.T) {
 	if err != nil || firstController != secondController {
 		t.Fatalf("controller was not resolved as one shared dependency graph: %v", err)
 	}
-	app.MakeRoute().Get("/_test/shared-gate", func(ctx contractshttp.Context) contractshttp.Response {
-		if facades.Gate(ctx).Allows("access.dashboard.view", nil) {
-			return ctx.Response().Success().String("allowed")
-		}
-		return ctx.Response().String(403, "denied")
-	})
-	app.MakeRoute().Get("/_test/response/{kind}", func(ctx contractshttp.Context) contractshttp.Response {
-		switch ctx.Request().Route("kind") {
-		case "failed":
-			return corehttp.FailedResponse(ctx, 418, "")
-		case "error":
-			return corehttp.ErrorResponse(ctx, errors.New("sensitive-database-details"))
-		default:
-			return corehttp.NoContentResponse(ctx)
-		}
-	})
-	app.MakeRoute().Get("/_test/session-mark", func(ctx contractshttp.Context) contractshttp.Response {
-		ctx.Request().Session().Put("old-private-state", "must-disappear")
-		return ctx.Response().Success().String("ok")
-	})
-	app.MakeRoute().Get("/_test/session-check", func(ctx contractshttp.Context) contractshttp.Response {
-		return ctx.Response().Success().String("%v", ctx.Request().Session().Get("old-private-state", "empty"))
-	})
 	password := "Local-test-password-734!"
 	for key, value := range map[string]any{"AUTH_SEED_EMAIL": "admin@example.test", "AUTH_SEED_PASSWORD": password, "AUTH_SEED_NAME": "Sample administrator"} {
 		previous := config.Get(key)

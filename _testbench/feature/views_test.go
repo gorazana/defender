@@ -189,7 +189,7 @@ func TestAuthViewsAreRegisteredWithGoravel(t *testing.T) {
 	}
 	// The public home is the CMS module's; without it "/" goes to sign-in,
 	// whose page must carry the shared stylesheet instead.
-	if !featuretest.ModuleInstalled("cms") {
+	if !featuretest.ModuleInstalled(app, "cms") {
 		if welcomeResponse.StatusCode != http.StatusFound || welcomeResponse.Header.Get("Location") != "/login" {
 			t.Fatalf("home without the CMS = %d to %q", welcomeResponse.StatusCode, welcomeResponse.Header.Get("Location"))
 		}
@@ -291,7 +291,7 @@ func TestAuthViewsAreRegisteredWithGoravel(t *testing.T) {
 		}
 	}
 
-	accessConfig.Add("access.registration_enabled", false)
+	appConfig.Add("access.registration_enabled", false)
 	for _, requestPath := range []string{"/register", "/api/register"} {
 		request := httptest.NewRequest(http.MethodPost, requestPath, strings.NewReader(`{"email":"private@example.test"}`))
 		request.Header.Set("Content-Type", "application/json")
@@ -306,7 +306,7 @@ func TestAuthViewsAreRegisteredWithGoravel(t *testing.T) {
 			t.Fatalf("disabled POST %s status %d", requestPath, result.StatusCode)
 		}
 	}
-	accessConfig.Add("access.registration_enabled", true)
+	appConfig.Add("access.registration_enabled", true)
 	loginRequest := httptest.NewRequest(http.MethodPost, "/api/login", strings.NewReader(`{"email":"invalid","password":""}`))
 	loginRequest.Header.Set("Content-Type", "application/json")
 	loginRequest.Header.Set("X-CSRF-TOKEN", response.Header.Get("X-Csrf-Token"))

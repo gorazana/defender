@@ -11,6 +11,7 @@ import (
 
 	accessfixture "app/tests/packages/access/feature/fixture"
 	http "github.com/goravel/framework/contracts/http"
+	"github.com/goravel/framework/contracts/route"
 	corecontracts "github.com/gorazana/core/contracts"
 	"github.com/gorazana/core/facades"
 	"github.com/gorazana/core/http/featuretest"
@@ -110,26 +111,27 @@ func TestTwoFactor(t *testing.T) {
 		config.Add(key, value)
 		t.Cleanup(func() { config.Add(key, previous) })
 	}
-	app := accessfixture.Boot(t)
+	app := accessfixture.Boot(t, func(router route.Router) {
+		// Test-only adapter supplies a verified identity; production OIDC stays in SSO.
+		router.Post("/_test/external-sign-in", func(ctx http.Context) http.Response {
+			bridge, e := facades.Resolve[corecontracts.ExternalIdentities](corecontracts.ExternalIdentitiesBinding)
+			if e != nil {
+				t.Fatal(e)
+			}
+			result, e := bridge.SignIn(ctx, corecontracts.VerifiedExternalIdentity{Subject: "member-sso", Email: "member@example.test", EmailVerified: true}, corecontracts.ExternalProviderPolicy{ProviderID: "fixture", AllowedDomains: []string{"example.test"}})
+			if e != nil {
+				return ctx.Response().Json(401, http.Json{"error": "rejected"})
+			}
+			if result.PendingMFA {
+				return ctx.Response().Json(202, http.Json{"pending": true})
+			}
+			return ctx.Response().Json(200, http.Json{"pending": false})
+		})
+	})
 	accessfixture.InstallLocalisation(t, app)
 	policy := accessfixture.InstallSettings(app)
 	audit := accessfixture.InstallAudit(app)
 	notifier := accessfixture.InstallNotifications(app)
-	// Test-only adapter supplies a verified identity; production OIDC stays in SSO.
-	app.MakeRoute().Post("/_test/external-sign-in", func(ctx http.Context) http.Response {
-		bridge, e := facades.Resolve[corecontracts.ExternalIdentities](corecontracts.ExternalIdentitiesBinding)
-		if e != nil {
-			t.Fatal(e)
-		}
-		result, e := bridge.SignIn(ctx, corecontracts.VerifiedExternalIdentity{Subject: "member-sso", Email: "member@example.test", EmailVerified: true}, corecontracts.ExternalProviderPolicy{ProviderID: "fixture", AllowedDomains: []string{"example.test"}})
-		if e != nil {
-			return ctx.Response().Json(401, http.Json{"error": "rejected"})
-		}
-		if result.PendingMFA {
-			return ctx.Response().Json(202, http.Json{"pending": true})
-		}
-		return ctx.Response().Json(200, http.Json{"pending": false})
-	})
 	for _, command := range []string{"migrate", accessfixture.InstallModulesCommand(t, app), "db:seed"} {
 		if err := app.MakeArtisan().Call(command); err != nil {
 			t.Fatal(command, err)

@@ -190,7 +190,7 @@ func TestSessionsAndInvitations(t *testing.T) {
 	// D10: a signed-in person opening "/" or the sign-in page lands on the
 	// home of their own realm, never on the sign-in form.
 	for _, signedIn := range []*featuretest.Client{platform, owner} {
-		if !featuretest.ModuleInstalled("cms") {
+		if !featuretest.ModuleInstalled(app, "cms") {
 			if status, to := visit(signedIn, "/"); status != 302 || to != "/login" {
 				t.Fatalf("%s / = %d to %q", signedIn.Host, status, to)
 			}

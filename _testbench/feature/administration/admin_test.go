@@ -355,7 +355,7 @@ func TestWorkspaceAndUserAdministration(t *testing.T) {
 	// The Search module owns /search when installed; core's own search page
 	// serves it otherwise. Either way its apps group is the shell's apps.
 	searchComponent := "core/workspace/Search"
-	if featuretest.ModuleInstalled("search") {
+	if featuretest.ModuleInstalled(app, "search") {
 		searchComponent = "search/Search"
 	}
 	searchPage := admin.visit("/search?q=delivery+routes")
