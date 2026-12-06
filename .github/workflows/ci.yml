@@ -14,7 +14,7 @@ permissions:
   contents: read
 
 env:
-  CORE_CANDIDATE: 8c610a1288d5522272a0c72e206573a5f4b46ed8
+  CORE_CANDIDATE: 1732258b21761fb34f91f35c1bc6329e2555caa2
 
 jobs:
   testbench:
@@ -54,7 +54,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: gorazana/tenancy
-          ref: 7e1c8e7d4be5714f2c74bec014ce4b8a15eeb79a
+          ref: e1f986ddfab5a41a977ef2160c902ad8e258a42d
           path: tenancy
           token: ${{ secrets.GORAZANA_CI_TOKEN || secrets.GORAZANA_READ_TOKEN || github.token }}
           persist-credentials: false
@@ -113,7 +113,7 @@ jobs:
           npm run build
           go vet github.com/gorazana/defender/...
           go test -count=1 ./tests/packages/access/feature ./tests/packages/access/feature/authorization ./tests/packages/access/feature/administration ./tests/packages/access/feature/routeurls ./tests/packages/access/feature/largeids
-          npx vitest run modules/identity/access --maxWorkers=2 --minWorkers=1
+          npx vitest run modules/access --maxWorkers=2 --minWorkers=1
       - name: Verify page conventions
         working-directory: .testbench/app
         run: npm run lint
@@ -199,7 +199,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: gorazana/tenancy
-          ref: 7e1c8e7d4be5714f2c74bec014ce4b8a15eeb79a
+          ref: e1f986ddfab5a41a977ef2160c902ad8e258a42d
           path: tenancy
           token: ${{ secrets.GORAZANA_CI_TOKEN || secrets.GORAZANA_READ_TOKEN || github.token }}
           persist-credentials: false
