@@ -78,6 +78,10 @@ var Schema = []string{
 	`CREATE TABLE member_permission_user(tenant_id INTEGER,permission_id INTEGER,user_id INTEGER,PRIMARY KEY(tenant_id,permission_id,user_id))`,
 }
 
+// Env is a key of Open's bound map whose string value the config answers for
+// app.env (absent: "", which counts as production).
+const Env = "storetest:app.env"
+
 // Open creates the schema on a new SQLite file and installs, for the rest of
 // the test, an application whose ORM and every tenant database open it and
 // whose config answers app.key and app.name. Bindings named in bound are
@@ -120,6 +124,10 @@ func Open(t *testing.T, bound map[string]any) *Store {
 	_ = db.Callback().Row().Before("gorm:row").Register("storetest:down", down)
 
 	config := configmock.NewConfig(t)
+	if env, ok := bound[Env].(string); ok {
+		config.EXPECT().GetString("app.env").Return(env).Maybe()
+		delete(bound, Env)
+	}
 	config.EXPECT().GetString("app.key").Return("storetest-application-key-0123456789").Maybe()
 	config.EXPECT().GetString("app.name").Return("Storetest").Maybe()
 	config.EXPECT().GetString("app.url").Return("http://installation.test").Maybe()

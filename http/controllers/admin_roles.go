@@ -342,7 +342,7 @@ func (c *AdminController) Roles(ctx contractshttp.Context) contractshttp.Respons
 	if denied != nil {
 		return denied
 	}
-	pageModel, _, roles, err := c.buildRolesPage(ctx, shell.Actor.ID, nil)
+	pageModel, _, roles, err := c.buildRolesPage(ctx, accountOf(ctx, shell.Actor.ID), nil)
 	if err != nil {
 		return corehttp.ErrorResponse(ctx, err, corehttp.ResponseOptions{Redirect: "/dashboard"})
 	}
@@ -366,7 +366,7 @@ func (c *AdminController) ShowRole(ctx contractshttp.Context) contractshttp.Resp
 	if err != nil {
 		return corehttp.ErrorResponse(ctx, err, corehttp.ResponseOptions{Redirect: rolesPath})
 	}
-	manageable, err := c.roles.CanManage(ctx, shell.Actor.ID, role)
+	manageable, err := c.roles.CanManage(ctx, accountOf(ctx, shell.Actor.ID), role)
 	if err != nil {
 		return corehttp.ErrorResponse(ctx, err, corehttp.ResponseOptions{Redirect: rolesPath})
 	}
@@ -425,7 +425,7 @@ func (c *AdminController) ShowRole(ctx contractshttp.Context) contractshttp.Resp
 		},
 	}
 
-	pageModel, _, roles, err := c.buildRolesPage(ctx, shell.Actor.ID, drawer)
+	pageModel, _, roles, err := c.buildRolesPage(ctx, accountOf(ctx, shell.Actor.ID), drawer)
 	if err != nil {
 		return corehttp.ErrorResponse(ctx, err, corehttp.ResponseOptions{Redirect: "/dashboard"})
 	}
@@ -439,7 +439,7 @@ func (c *AdminController) CreateRole(ctx contractshttp.Context) contractshttp.Re
 		return denied
 	}
 	frame.AddCrumb(corehttp.Text(ctx, "access.new_role", nil), "")
-	return c.roleForm(ctx, frame, shell.Actor.ID, nil)
+	return c.roleForm(ctx, frame, accountOf(ctx, shell.Actor.ID), nil)
 }
 
 func (c *AdminController) EditRole(ctx contractshttp.Context) contractshttp.Response {
@@ -455,7 +455,7 @@ func (c *AdminController) EditRole(ctx contractshttp.Context) contractshttp.Resp
 	if err != nil {
 		return failure(ctx, err, rolesPath, rolesPath, nil)
 	}
-	if manageable, err := c.roles.CanManage(ctx, shell.Actor.ID, role); err != nil || !manageable {
+	if manageable, err := c.roles.CanManage(ctx, accountOf(ctx, shell.Actor.ID), role); err != nil || !manageable {
 		if err == nil {
 			err = usecases.ErrProtectedAccess
 		}
@@ -464,7 +464,7 @@ func (c *AdminController) EditRole(ctx contractshttp.Context) contractshttp.Resp
 	name := roleDisplayName(ctx, role.DisplayName, role.Name)
 	frame.AddCrumb(name, idPath(rolesPath+"/", id, ""))
 	frame.AddCrumb(corehttp.Text(ctx, "access.edit", nil), "")
-	return c.roleForm(ctx, frame, shell.Actor.ID, role)
+	return c.roleForm(ctx, frame, accountOf(ctx, shell.Actor.ID), role)
 }
 
 func (c *AdminController) roleForm(ctx contractshttp.Context, frame *corehttp.Frame, actorID uint, role *domain.Role) contractshttp.Response {

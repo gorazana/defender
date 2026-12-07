@@ -443,18 +443,15 @@ func (AccountChecker) Allows(ctx context.Context, userID uint, permission string
 }
 
 // self reports whether userID names the actor in scope: its account
-// (scope.Actor.Account), or, for a Service or Support actor, the actor id
-// the controllers pass for it.
+// (scope.Actor.Account), or, for a Service actor, its id. A support actor
+// is no account of the tenant (ADR-23 R59.7.2): controllers pass 0 for it,
+// and an account id equal to the operator id is that member's.
 func self(ctx context.Context, userID uint) bool {
 	actor := scope.From(ctx).Actor
 	if account, ok := actor.Account(); ok {
 		return uint(account) == userID
 	}
-	switch actor.Kind {
-	case scope.Service, scope.Support:
-		return uint(actor.ID) == userID
-	}
-	return false
+	return actor.Kind == scope.Service && uint(actor.ID) == userID
 }
 
 // AllowsEach answers like Allows for every account, with one batch for the
