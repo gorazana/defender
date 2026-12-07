@@ -17,7 +17,7 @@ func TestRealmAccountComesFromTheActorInScope(t *testing.T) {
 	}{
 		{"user", scope.Actor{Kind: scope.User, ID: 5}, 5},
 		{"support acting as no member", scope.Actor{Kind: scope.Support, ID: 7}, 0},
-		{"support on behalf of a member", scope.Actor{Kind: scope.Support, ID: 7, OnBehalfOf: 9}, 9},
+		{"support with OnBehalfOf set still gets 0", scope.Actor{Kind: scope.Support, ID: 7, OnBehalfOf: 9}, 0},
 		{"service", scope.Actor{Kind: scope.Service, ID: 3}, 0},
 		{"anonymous", scope.Actor{}, 0},
 	} {

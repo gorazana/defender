@@ -41,11 +41,15 @@ func accountOf(ctx context.Context, id uint) uint {
 	return id
 }
 
-// realmAccount is the account of the realm the request acts as, from
-// scope.Actor.Account(): a User's id, a support session's OnBehalfOf (0 when
-// it acts as no member), 0 for every other kind. Never the shell actor's id,
-// which is 0 in a support session (ADR-23 R59.9).
+// realmAccount is the account of the realm the request acts as: a User's
+// id, and 0 for every other kind. A support actor never acts as a member's
+// account here, whatever its OnBehalfOf (ADR-23 R59.7.2). Never the shell
+// actor's id, which is 0 in a support session (ADR-23 R59.9).
 func realmAccount(ctx context.Context) uint {
-	account, _ := scope.From(ctx).Actor.Account()
+	actor := scope.From(ctx).Actor
+	if actor.Kind != scope.User {
+		return 0
+	}
+	account, _ := actor.Account()
 	return uint(account)
 }
