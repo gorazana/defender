@@ -2,19 +2,13 @@
 
 Standalone Go package `github.com/gorazana/defender`, extracted from
 `elcomware/enterprise-starter` main at `d1e7d9d1d755615f44a76e916f890f6414802610`.
-The module key remains `access`; the package version is `0.4.0`.
-Defender 0.4 targets the Core 0.7 runtime line through its `^0.7` package
-compatibility range. Its Go module pins the published Core candidate
-`v0.6.3-0.20261202081911-c8146c6dbc63` at commit
-`c8146c6dbc637c1775b857b06fa5e9d661be9fa1` for standalone verification.
-Use the Core 0.7 CLI to install this version. Defender works by itself for
-landlord sign-in, accounts, roles and permissions. Tenancy is an optional
-companion package.
-
-This minor release adopts Core's canonical `kernel/scope.Scope` and
-`kernel/errs` classifications. Upgrade the application to the coordinated
-Core 0.7 release and use the matching companion releases when Tenancy is
-installed. Go remains pinned to 1.26.11 and Goravel to `v1.18.0`.
+The module key remains `access`; the package version is `0.5.0`.
+Defender 0.5 targets the Core 0.8 runtime line through its `^0.8.0` package
+compatibility range and requires the released Core `v0.8.0` in `go.mod`.
+Install it with the Core 0.8 CLI (v0.8.1 or later). Defender works by itself
+for landlord sign-in, accounts, roles and permissions. Tenancy v0.5.0 is an
+optional companion package. Go 1.26.11 and Goravel `v1.18.0` are required
+(the Core v0.8.2 CLI also accepts newer Go 1 releases).
 
 The following guide describes the module inside a consuming application.
 Run application commands such as `go run . artisan ...` from that application's
@@ -64,17 +58,18 @@ in `bootstrap/modules.go` like every other module.
 
 ## Quick start
 
-Once the coordinated Core `v0.7.0` and Defender `v0.4.0` tags have been
-published through their release gates, create an application and add Defender:
+Create an application with the Core v0.8 CLI and add Defender:
 
 ```bash
-go install github.com/gorazana/core/cmd/gorazana@v0.7.0
+go install github.com/gorazana/core/cmd/gorazana@v0.8.1
 gorazana new myapp
 cd myapp
-gorazana add github.com/gorazana/defender@v0.4.0
+gorazana add defender@v0.5.0
 ```
 
-Set the initial administrator in `.env`, then migrate and seed:
+`gorazana new` migrates and applies the module lifecycle; `gorazana add`
+builds and migrates. Set the initial administrator in `.env`, then run the
+first-run sequence:
 
 ```bash
 # .env
@@ -85,12 +80,17 @@ Set the initial administrator in `.env`, then migrate and seed:
 go run . artisan migrate                # users, roles, permissions, pivots, sessions, tokens
 go run . artisan modules:apply          # owner-checked installation catalogues and module hooks
 go run . artisan db:seed                # roles, then the seed account
-npm run dev
+gorazana dev                            # server, Vite and jobs worker
 ```
 
-When the application also installs Tenancy, prepare its account stores:
+Without both `AUTH_SEED_EMAIL` and `AUTH_SEED_PASSWORD` the seeder skips the
+account; setting only one of them is an error.
+
+To add multi-organisation support, install Tenancy v0.5.0 and prepare its
+account stores after seeding:
 
 ```bash
+gorazana add tenancy@v0.5.0
 go run . artisan tenant:migrate --all   # member_* tables in shared storage and every tenant
 go run . artisan tenant:permissions --all --grant-owner
 ```
