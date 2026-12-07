@@ -338,11 +338,11 @@ func (c *AdminController) rolesPageResponse(ctx contractshttp.Context, frame *co
 }
 
 func (c *AdminController) Roles(ctx contractshttp.Context) contractshttp.Response {
-	frame, shell, denied := c.open(ctx, "access.roles.view", tr(ctx, "roles"), "roles")
+	frame, _, denied := c.open(ctx, "access.roles.view", tr(ctx, "roles"), "roles")
 	if denied != nil {
 		return denied
 	}
-	pageModel, _, roles, err := c.buildRolesPage(ctx, accountOf(ctx, shell.Actor.ID), nil)
+	pageModel, _, roles, err := c.buildRolesPage(ctx, realmAccount(ctx), nil)
 	if err != nil {
 		return corehttp.ErrorResponse(ctx, err, corehttp.ResponseOptions{Redirect: "/dashboard"})
 	}
@@ -350,7 +350,7 @@ func (c *AdminController) Roles(ctx contractshttp.Context) contractshttp.Respons
 }
 
 func (c *AdminController) ShowRole(ctx contractshttp.Context) contractshttp.Response {
-	frame, shell, denied := c.open(ctx, "access.roles.view", tr(ctx, "role"), "roles")
+	frame, _, denied := c.open(ctx, "access.roles.view", tr(ctx, "role"), "roles")
 	if denied != nil {
 		return denied
 	}
@@ -366,7 +366,7 @@ func (c *AdminController) ShowRole(ctx contractshttp.Context) contractshttp.Resp
 	if err != nil {
 		return corehttp.ErrorResponse(ctx, err, corehttp.ResponseOptions{Redirect: rolesPath})
 	}
-	manageable, err := c.roles.CanManage(ctx, accountOf(ctx, shell.Actor.ID), role)
+	manageable, err := c.roles.CanManage(ctx, realmAccount(ctx), role)
 	if err != nil {
 		return corehttp.ErrorResponse(ctx, err, corehttp.ResponseOptions{Redirect: rolesPath})
 	}
@@ -425,7 +425,7 @@ func (c *AdminController) ShowRole(ctx contractshttp.Context) contractshttp.Resp
 		},
 	}
 
-	pageModel, _, roles, err := c.buildRolesPage(ctx, accountOf(ctx, shell.Actor.ID), drawer)
+	pageModel, _, roles, err := c.buildRolesPage(ctx, realmAccount(ctx), drawer)
 	if err != nil {
 		return corehttp.ErrorResponse(ctx, err, corehttp.ResponseOptions{Redirect: "/dashboard"})
 	}
@@ -434,16 +434,16 @@ func (c *AdminController) ShowRole(ctx contractshttp.Context) contractshttp.Resp
 }
 
 func (c *AdminController) CreateRole(ctx contractshttp.Context) contractshttp.Response {
-	frame, shell, denied := c.open(ctx, "access.roles.create", tr(ctx, "new_role"), "roles")
+	frame, _, denied := c.open(ctx, "access.roles.create", tr(ctx, "new_role"), "roles")
 	if denied != nil {
 		return denied
 	}
 	frame.AddCrumb(corehttp.Text(ctx, "access.new_role", nil), "")
-	return c.roleForm(ctx, frame, accountOf(ctx, shell.Actor.ID), nil)
+	return c.roleForm(ctx, frame, realmAccount(ctx), nil)
 }
 
 func (c *AdminController) EditRole(ctx contractshttp.Context) contractshttp.Response {
-	frame, shell, denied := c.open(ctx, "access.roles.update", tr(ctx, "edit_role"), "roles")
+	frame, _, denied := c.open(ctx, "access.roles.update", tr(ctx, "edit_role"), "roles")
 	if denied != nil {
 		return denied
 	}
@@ -455,7 +455,7 @@ func (c *AdminController) EditRole(ctx contractshttp.Context) contractshttp.Resp
 	if err != nil {
 		return failure(ctx, err, rolesPath, rolesPath, nil)
 	}
-	if manageable, err := c.roles.CanManage(ctx, accountOf(ctx, shell.Actor.ID), role); err != nil || !manageable {
+	if manageable, err := c.roles.CanManage(ctx, realmAccount(ctx), role); err != nil || !manageable {
 		if err == nil {
 			err = usecases.ErrProtectedAccess
 		}
@@ -464,7 +464,7 @@ func (c *AdminController) EditRole(ctx contractshttp.Context) contractshttp.Resp
 	name := roleDisplayName(ctx, role.DisplayName, role.Name)
 	frame.AddCrumb(name, idPath(rolesPath+"/", id, ""))
 	frame.AddCrumb(corehttp.Text(ctx, "access.edit", nil), "")
-	return c.roleForm(ctx, frame, accountOf(ctx, shell.Actor.ID), role)
+	return c.roleForm(ctx, frame, realmAccount(ctx), role)
 }
 
 func (c *AdminController) roleForm(ctx contractshttp.Context, frame *corehttp.Frame, actorID uint, role *domain.Role) contractshttp.Response {

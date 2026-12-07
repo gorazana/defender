@@ -190,7 +190,7 @@ func (c *AdminController) userList(ctx contractshttp.Context) (contracts.UserPag
 }
 
 func (c *AdminController) Users(ctx contractshttp.Context) contractshttp.Response {
-	frame, shell, denied := c.open(ctx, "access.users.view", tr(ctx, "users"), "users")
+	frame, _, denied := c.open(ctx, "access.users.view", tr(ctx, "users"), "users")
 	if denied != nil {
 		return denied
 	}
@@ -198,7 +198,7 @@ func (c *AdminController) Users(ctx contractshttp.Context) contractshttp.Respons
 	if err != nil {
 		return corehttp.ErrorResponse(ctx, err, corehttp.ResponseOptions{Redirect: "/dashboard"})
 	}
-	pageProps, err := c.usersPageProps(ctx, page, view, roles, accountOf(ctx, shell.Actor.ID), nil)
+	pageProps, err := c.usersPageProps(ctx, page, view, roles, realmAccount(ctx), nil)
 	if err != nil {
 		return corehttp.ErrorResponse(ctx, err, corehttp.ResponseOptions{Redirect: view.URL()})
 	}
@@ -227,7 +227,7 @@ func (c *AdminController) ShowUser(ctx contractshttp.Context) contractshttp.Resp
 		}
 		return corehttp.SuccessResponse(ctx, map[string]any{"data": user})
 	}
-	frame, shell, denied := c.open(ctx, "access.users.view", tr(ctx, "user"), "users")
+	frame, _, denied := c.open(ctx, "access.users.view", tr(ctx, "user"), "users")
 	if denied != nil {
 		return denied
 	}
@@ -243,7 +243,7 @@ func (c *AdminController) ShowUser(ctx contractshttp.Context) contractshttp.Resp
 	if err != nil {
 		return failure(ctx, err, view.URL(), view.URL(), nil)
 	}
-	manageable, err := c.users.CanManage(ctx, accountOf(ctx, shell.Actor.ID), user)
+	manageable, err := c.users.CanManage(ctx, realmAccount(ctx), user)
 	if err != nil {
 		return corehttp.ErrorResponse(ctx, err, corehttp.ResponseOptions{Redirect: view.URL()})
 	}
@@ -251,8 +251,8 @@ func (c *AdminController) ShowUser(ctx contractshttp.Context) contractshttp.Resp
 	frame.Title = user.Name + " · Users · Access"
 	frame.AddCrumb(user.Name, view.At(base))
 
-	drawer := c.buildUserViewDrawer(ctx, accountOf(ctx, shell.Actor.ID), user, manageable, view)
-	pageProps, err := c.usersPageProps(ctx, page, view, roles, accountOf(ctx, shell.Actor.ID), drawer)
+	drawer := c.buildUserViewDrawer(ctx, realmAccount(ctx), user, manageable, view)
+	pageProps, err := c.usersPageProps(ctx, page, view, roles, realmAccount(ctx), drawer)
 	if err != nil {
 		return corehttp.ErrorResponse(ctx, err, corehttp.ResponseOptions{Redirect: view.URL()})
 	}
@@ -265,7 +265,7 @@ func (c *AdminController) ShowUser(ctx contractshttp.Context) contractshttp.Resp
 }
 
 func (c *AdminController) CreateUser(ctx contractshttp.Context) contractshttp.Response {
-	frame, shell, denied := c.open(ctx, "access.users.create", tr(ctx, "new_user"), "users")
+	frame, _, denied := c.open(ctx, "access.users.create", tr(ctx, "new_user"), "users")
 	if denied != nil {
 		return denied
 	}
@@ -274,11 +274,11 @@ func (c *AdminController) CreateUser(ctx contractshttp.Context) contractshttp.Re
 		return corehttp.ErrorResponse(ctx, err, corehttp.ResponseOptions{Redirect: "/dashboard"})
 	}
 	frame.AddCrumb(corehttp.Text(ctx, "access.new_user", nil), "")
-	return c.userForm(ctx, frame, accountOf(ctx, shell.Actor.ID), nil, view, page, roles)
+	return c.userForm(ctx, frame, realmAccount(ctx), nil, view, page, roles)
 }
 
 func (c *AdminController) EditUser(ctx contractshttp.Context) contractshttp.Response {
-	frame, shell, denied := c.open(ctx, "access.users.update", tr(ctx, "edit_user"), "users")
+	frame, _, denied := c.open(ctx, "access.users.update", tr(ctx, "edit_user"), "users")
 	if denied != nil {
 		return denied
 	}
@@ -294,7 +294,7 @@ func (c *AdminController) EditUser(ctx contractshttp.Context) contractshttp.Resp
 	if err != nil {
 		return failure(ctx, err, view.URL(), view.URL(), nil)
 	}
-	if manageable, err := c.users.CanManage(ctx, accountOf(ctx, shell.Actor.ID), user); err != nil || !manageable {
+	if manageable, err := c.users.CanManage(ctx, realmAccount(ctx), user); err != nil || !manageable {
 		if err == nil {
 			err = usecases.ErrProtectedAccess
 		}
@@ -303,7 +303,7 @@ func (c *AdminController) EditUser(ctx contractshttp.Context) contractshttp.Resp
 	frame.Title = tr(ctx, "edit_named", map[string]any{"name": user.Name}) + " · " + tr(ctx, "users") + " · " + tr(ctx, "app_name")
 	frame.AddCrumb(user.Name, view.At(idPath(usersPath+"/", id, "")))
 	frame.AddCrumb(corehttp.Text(ctx, "access.edit", nil), "")
-	return c.userForm(ctx, frame, accountOf(ctx, shell.Actor.ID), user, view, page, roles)
+	return c.userForm(ctx, frame, realmAccount(ctx), user, view, page, roles)
 }
 
 func (c *AdminController) userForm(ctx contractshttp.Context, frame *corehttp.Frame, actorID uint, user *domain.User, view listView, page contracts.UserPage, listRoles []contracts.RoleSummary) contractshttp.Response {
