@@ -34,9 +34,15 @@
 - `support/qr`, taken over from core.
 - `testing/accounttest` (`Owner`, `Accept`, `SignIn`, `ResetPassword`) and
   `testing/browsertest` (`Configure`, `Seed`); `tests/e2e/identities.ts`,
-  `tests/e2e/sessions.setup.ts` and the sign-in specs moved from core's
-  browser stubs (`i18n.spec.ts`, `integration/login-reload.spec.ts`)
-  (ADR-23 R59.4, R59.6).
+  `tests/e2e/sessions.setup.ts` (the Playwright `sessions` setup project,
+  one sign-in per realm per run), `tests/e2e/signin.ts` (`signIn`,
+  `temporaryPassword`, `revealedPassword`, `signInWithTemporary`,
+  `chooseOwnPasswordJSON`) and the specs moved from core's browser stubs:
+  `i18n.spec.ts`, `shell.spec.ts`, `integration/{login-reload,
+  organisation-identity,shell,copy-review,loading,page-parent,shell-review,
+  table-page-size,no-reload}.spec.ts` (ADR-23 R59.4, R59.6).
+- `contracts.APIPermissionCatalogue` and `APIPermissionCatalogueBinding`
+  (key unchanged), taken over from core (ADR-24 R86).
 
 ### Breaking
 
@@ -50,6 +56,21 @@
   recover access through the normal password reset.
 - Removed the `gates` package: core defines the Gate abilities
   (`authz.Register`).
-- Identity id ranges are gone: a support session is recognised by its active
-  support session, an API identity by its bearer request (`scope.Actor.Kind`).
+- Identity id ranges are gone: an API identity is recognised by its bearer
+  request (`scope.Actor.Kind`). A support session is recognised by the
+  `support.session` value the Support module stores (ADR-23 R59.7.3) and its
+  actor is `{Support, operator installation id, OnBehalfOf: 0}` (R59.7.2),
+  with only the session's grants; a request naming an unknown, expired or
+  other tenant's session is unauthenticated and never falls through to the
+  member guard. Controllers treat a support actor as no account.
+- An invited or deactivated account holds no permission (R59.7.1); the
+  ports deny System (R59.7.4).
+- `Catalogue.Sync` refuses a permission whose `Available` excludes the realm
+  in scope (`errs.Invalid`, field `available`, R59.8.3).
+- `InvitationsReady` (R59.7.5): configured delivery, or a mail log outside
+  production; an empty `app.env` counts as production; a mailer that reports
+  nothing no longer allows invitations. The users page offers "Invite by
+  email" only then.
+- The accounts read source authorises the actor in scope only
+  (`readsource.InScope`, then `authz.Allows`, R59.8.4).
 - `module.json`: version 0.6.0, core `^0.9.0`; `requires security.permissions ^1`.
