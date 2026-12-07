@@ -727,7 +727,7 @@ func (c *AdminController) buildUserFormDrawer(ctx contractshttp.Context, actorID
 		Action:           action,
 		PasswordAction:   passwordAction,
 		ReturnURL:        view.URL(),
-		CanInvite:        creating && facades.Gate(ctx).Allows("access.users.invite", nil),
+		CanInvite:        creating && facades.Gate(ctx).Allows("access.users.invite", nil) && security.InvitationsReady(ctx),
 	}
 
 	kind := "create"

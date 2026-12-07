@@ -60,7 +60,7 @@ func (*AccessProvider) Relationship() binding.Relationship {
 			corecontracts.WorkspaceActorsBinding,
 			contracts.ExternalIdentitiesBinding,
 			contracts.PermissionDirectoryBinding,
-			corecontracts.APIPermissionCatalogueBinding,
+			contracts.APIPermissionCatalogueBinding,
 			contracts.MemberAccountsBinding,
 			ControllerBinding,
 			AdminControllerBinding,
@@ -123,7 +123,7 @@ func (p *AccessProvider) Register(app foundation.Application) {
 	app.Singleton(contracts.PermissionDirectoryBinding, func(foundation.Application) (any, error) {
 		return repositories.PermissionDirectory{}, nil
 	})
-	app.Singleton(corecontracts.APIPermissionCatalogueBinding, func(foundation.Application) (any, error) {
+	app.Singleton(contracts.APIPermissionCatalogueBinding, func(foundation.Application) (any, error) {
 		return security.NewAPIGrantCatalogue(), nil
 	})
 	app.Singleton(contracts.PasswordHasherBinding, func(app foundation.Application) (any, error) {

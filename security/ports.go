@@ -50,7 +50,9 @@ var _ coresecurity.Identity = Identity{}
 
 // Authenticate answers errs.Unauthenticated for no or an invalid session and
 // errs.Unavailable when a store cannot answer. On an HTTP request it is the
-// same check, memoised per request, as Sessions.UserID.
+// same check, memoised per request, as Sessions.UserID. The order is fixed
+// (ADR-23 R59.7.3): a bearer token; then a support session value, which never
+// falls through to the member guard; then the realm's guard.
 func (Identity) Authenticate(ctx context.Context, req coresecurity.Request) (scope.Actor, error) {
 	if actor, handled, err := corehttp.BearerIdentity(ctx); handled {
 		if errors.Is(err, corecontracts.ErrAPIUnavailable) {
@@ -60,6 +62,15 @@ func (Identity) Authenticate(ctx context.Context, req coresecurity.Request) (sco
 			return scope.Actor{}, unauthenticated()
 		}
 		return scope.Actor{ID: scope.ActorID(actor.ID), Kind: scope.Service}, nil
+	}
+	if req != nil {
+		if session := req.Session(corecontracts.SupportSessionKey); session != "" {
+			support, ok := supportSession(ctx, session)
+			if !ok || support.OperatorID == 0 {
+				return scope.Actor{}, unauthenticated()
+			}
+			return scope.Actor{Kind: scope.Support, ID: scope.ActorID(support.OperatorID)}, nil
+		}
 	}
 	var id uint
 	var err error
@@ -77,9 +88,6 @@ func (Identity) Authenticate(ctx context.Context, req coresecurity.Request) (sco
 		return scope.Actor{}, unavailable(err)
 	case id == 0:
 		return scope.Actor{}, unauthenticated()
-	}
-	if supportIdentity(ctx, id) {
-		return scope.Actor{ID: scope.ActorID(id), Kind: scope.Support}, nil
 	}
 	return scope.Actor{ID: scope.ActorID(id), Kind: scope.User}, nil
 }
@@ -103,9 +111,6 @@ func viewUserID(ctx context.Context, req coresecurity.Request) (uint, error) {
 	id, err := parseGuardID(req.Session("auth_" + guard + "_id"))
 	if err != nil {
 		return 0, contracts.ErrUserNotFound
-	}
-	if supportIdentity(ctx, id) {
-		return id, nil
 	}
 	var active bool
 	var hash string
@@ -180,9 +185,10 @@ func (p Permissions) allows(ctx context.Context, permission string) (bool, error
 		}
 		return accounts.Allows(ctx, uint(actor.ID), permission)
 	case scope.Support:
-		// Only the session's granted scope, never an account's grants.
+		// Only the operator's active session in this tenant and its granted
+		// scope, never an account's grants (ADR-23 R59.7.3).
 		support, ok := currentSupport(ctx)
-		if !ok || support.IdentityID != uint(actor.ID) {
+		if !ok || support.OperatorID != uint(actor.ID) {
 			return false, nil
 		}
 		method := ""
@@ -351,23 +357,46 @@ func validEmail(email string) bool {
 	return err == nil && parsed.Address == email && len(email) <= 254
 }
 
-// InvitationsReady reports whether invitation email can be handed to a
-// mailer: one is installed and it either reports configured delivery or keeps
-// what it sends (a development or test transport, corecontracts.MailLog).
+// InvitationsReady decides, for the whole realm, whether invitations are
+// possible (ADR-23 R59.7.5). It is the only predicate for Accounts.Invite,
+// the users page's "Invite by email" and member invitations:
+//
+//	mailer at notify.mailer                        app.env         invitations
+//	none                                           any             no
+//	MailDeliveryStatus, DeliveryConfigured true    any             yes
+//	MailLog (and not configured as above)          not production  yes
+//	MailLog (and not configured as above)          production      no
+//	anything else (or a DeliveryConfigured error)  any             no
+//
+// Production is app.env trimmed equal to "production" ignoring case; an
+// absent or empty app.env counts as production (Goravel's default).
 func InvitationsReady(ctx context.Context) bool {
 	mailer, err := facades.Resolve[corecontracts.Mailer](corecontracts.MailerBinding)
 	if err != nil || mailer == nil {
 		return false
 	}
+	return invitationsReady(ctx, mailer, facades.Config().GetString("app.env"))
+}
+
+func invitationsReady(ctx context.Context, mailer corecontracts.Mailer, env string) bool {
+	if mailer == nil {
+		return false
+	}
+	if status, ok := mailer.(corecontracts.MailDeliveryStatus); ok {
+		if configured, err := status.DeliveryConfigured(ctx); err == nil && configured {
+			return true
+		}
+	}
 	if _, keeps := mailer.(corecontracts.MailLog); keeps {
-		return true
+		return !production(env)
 	}
-	status, ok := mailer.(corecontracts.MailDeliveryStatus)
-	if !ok {
-		return true
-	}
-	configured, err := status.DeliveryConfigured(ctx)
-	return err == nil && configured
+	return false
+}
+
+// production reads app.env as core does (ADR-23 R41): empty is production.
+func production(env string) bool {
+	env = strings.TrimSpace(env)
+	return env == "" || strings.EqualFold(env, "production")
 }
 
 // inviteCompose renders the invitation email; in a tenant the link is the
@@ -404,16 +433,28 @@ func (AccountChecker) Allows(ctx context.Context, userID uint, permission string
 	if userID == 0 {
 		return false, nil
 	}
-	if actor := scope.From(ctx).Actor; uint(actor.ID) == userID && actor.Kind != scope.Anonymous {
+	if self(ctx, userID) {
 		return Permissions{}.allows(ctx, permission)
 	}
 	if allowed, handled, err := corehttp.BearerPermission(ctx, userID, permission); handled {
 		return allowed, err
 	}
-	if supportIdentity(ctx, userID) {
-		return false, nil
-	}
 	return repositories.NewAuthorization().Allows(ctx, userID, permission)
+}
+
+// self reports whether userID names the actor in scope: its account
+// (scope.Actor.Account), or, for a Service or Support actor, the actor id
+// the controllers pass for it.
+func self(ctx context.Context, userID uint) bool {
+	actor := scope.From(ctx).Actor
+	if account, ok := actor.Account(); ok {
+		return uint(account) == userID
+	}
+	switch actor.Kind {
+	case scope.Service, scope.Support:
+		return uint(actor.ID) == userID
+	}
+	return false
 }
 
 // AllowsEach answers like Allows for every account, with one batch for the
@@ -421,13 +462,14 @@ func (AccountChecker) Allows(ctx context.Context, userID uint, permission string
 func (c AccountChecker) AllowsEach(ctx context.Context, users []uint, permission string) (map[uint]bool, error) {
 	out := map[uint]bool{}
 	rest := make([]uint, 0, len(users))
-	actor := scope.From(ctx).Actor
 	_, bearer, _ := corehttp.BearerIdentity(ctx)
 	for _, id := range users {
 		if id == 0 {
 			continue
 		}
-		if bearer || (uint(actor.ID) == id && actor.Kind != scope.Anonymous) || supportIdentity(ctx, id) {
+		// A support actor is not an account: ids in a batch are accounts of
+		// the realm, so member id == operator id never reads the session.
+		if account, ok := scope.From(ctx).Actor.Account(); bearer || (ok && uint(account) == id) {
 			allowed, err := c.Allows(ctx, id, permission)
 			if err != nil {
 				return map[uint]bool{}, err

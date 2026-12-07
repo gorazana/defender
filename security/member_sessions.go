@@ -145,11 +145,6 @@ func (s *MemberSessions) UserID(ctx context.Context) (uint, error) {
 	if err != nil {
 		return 0, err
 	}
-	if supportIdentity(ctx, id) {
-		// A support identity has no account: only its active support
-		// session authenticates it, rechecked on every request (support.go).
-		return id, nil
-	}
 	credential, err := memberCredential(ctx)
 	if err != nil {
 		return 0, storeFailure(request, name, raw, err)

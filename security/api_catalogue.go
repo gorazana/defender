@@ -5,7 +5,6 @@ import (
 	"errors"
 	"strings"
 
-	corecontracts "github.com/gorazana/core/contracts"
 	coresecurity "github.com/gorazana/core/contracts/security"
 	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/defender/contracts"
@@ -17,7 +16,7 @@ type APIGrantCatalogue struct {
 	Directory func(context.Context) (contracts.UserDirectory, error)
 }
 
-var _ corecontracts.APIPermissionCatalogue = (*APIGrantCatalogue)(nil)
+var _ contracts.APIPermissionCatalogue = (*APIGrantCatalogue)(nil)
 
 func NewAPIGrantCatalogue() *APIGrantCatalogue {
 	return &APIGrantCatalogue{Directory: func(ctx context.Context) (contracts.UserDirectory, error) {

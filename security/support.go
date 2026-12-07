@@ -10,33 +10,61 @@ import (
 	"github.com/gorazana/core/kernel/scope"
 )
 
-// Support sessions (M-SUPPORT): a landlord operator acts on a tenant host
-// through a synthetic support identity in the reserved ID range. Access
-// never stores it: the tenant guard holds the ID, and the Support module's
-// SupportSessions port confirms on every read that its session is active,
-// unexpired, for this tenant and still holds that identity. Without a
-// Support module no support identity ever authenticates.
+// Support sessions (M-SUPPORT, ADR-23 R59.7.2, R59.7.3): a landlord operator
+// acts on a tenant host as scope.Actor{Kind: Support, ID: operator,
+// OnBehalfOf: 0}, where operator is the operator's installation account id.
+// There is no synthetic identity and no account row: the Support module
+// keeps the opaque session id under corecontracts.SupportSessionKey in the
+// tenant host's session, and Identity.Authenticate recognises the request by
+// that value, never by comparing account ids. Without a Support module a
+// request naming a support session is unauthenticated (fail closed).
 
-// supportIdentity reports whether id is the active support identity of the
-// request's tenant session.
-func supportIdentity(ctx context.Context, id uint) bool {
-	actor, ok := currentSupport(ctx)
-	return ok && actor.IdentityID == id
+// supportActor reports whether the actor in scope is a support actor.
+func supportActor(ctx context.Context) bool {
+	return scope.From(ctx).Actor.Kind == scope.Support
 }
 
-func currentSupport(ctx context.Context) (corecontracts.SupportActor, bool) {
+func supportSessions(ctx context.Context) (corecontracts.SupportSessions, bool) {
 	if scope.From(ctx).Tenant == 0 {
-		return corecontracts.SupportActor{}, false
+		return nil, false
 	}
 	sessions, err := facades.Resolve[corecontracts.SupportSessions](corecontracts.SupportSessionsBinding)
-	if err != nil {
-		return corecontracts.SupportActor{}, false
+	if err != nil || sessions == nil {
+		return nil, false
 	}
-	return sessions.Current(ctx)
+	return sessions, true
 }
 
-// SupportActors names a support identity after its operator; every other
-// identity uses Inner. A human identity is read once per request or job
+// supportSession is the active session named by id in the tenant in scope.
+func supportSession(ctx context.Context, id string) (corecontracts.SupportActor, bool) {
+	sessions, ok := supportSessions(ctx)
+	if !ok || id == "" {
+		return corecontracts.SupportActor{}, false
+	}
+	actor, ok := sessions.Current(ctx, id)
+	if !ok || actor.TenantID == 0 || scope.TenantID(actor.TenantID) != scope.From(ctx).Tenant {
+		return corecontracts.SupportActor{}, false
+	}
+	return actor, true
+}
+
+// currentSupport is the active session of the support actor in scope.
+func currentSupport(ctx context.Context) (corecontracts.SupportActor, bool) {
+	actor := scope.From(ctx).Actor
+	if actor.Kind != scope.Support || actor.ID == 0 {
+		return corecontracts.SupportActor{}, false
+	}
+	sessions, ok := supportSessions(ctx)
+	if !ok {
+		return corecontracts.SupportActor{}, false
+	}
+	return sessions.Active(ctx, actor.ID)
+}
+
+// SupportActors names the support actor in scope after its operator (the
+// shell asks for the actor itself); every account id uses Inner. Record ids
+// are always accounts of the realm (scope.Actor.Account), so Names never
+// renames one. A human identity is read once per request or job
 // attempt (the context's permissionset snapshot, PERF-F5); bearer, API and
 // support identities are answered before it and never kept.
 type SupportActors struct{ Inner corecontracts.WorkspaceActors }
@@ -55,18 +83,20 @@ func (a SupportActors) Find(ctx context.Context, userID uint) (*corecontracts.Wo
 		}
 		return &corecontracts.WorkspaceActor{ID: actor.ID, Name: actor.Name}, nil
 	}
-	if !supportIdentity(ctx, userID) {
+	if actor := scope.From(ctx).Actor; actor.Kind != scope.Support || uint(actor.ID) != userID {
 		if cache := permissionset.From(ctx); cache != nil {
 			return cache.Actor(ctx, userID, a.Inner.Find)
 		}
 		return a.Inner.Find(ctx, userID)
 	}
-	actor, _ := currentSupport(ctx)
-	return &corecontracts.WorkspaceActor{ID: userID, Name: actor.OperatorLabel}, nil
+	support, ok := currentSupport(ctx)
+	if !ok {
+		return nil, nil
+	}
+	return &corecontracts.WorkspaceActor{ID: userID, Name: support.OperatorLabel}, nil
 }
 
-// Names answers like Find for every ID, with one batch for the human
-// identities.
+// Names answers like Inner's Find for every account id, with one batch.
 func (a SupportActors) Names(ctx context.Context, ids []uint) (map[uint]corecontracts.WorkspaceActorName, error) {
 	out := map[uint]corecontracts.WorkspaceActorName{}
 	if actor, handled, err := corehttp.BearerIdentity(ctx); handled {
@@ -81,13 +111,8 @@ func (a SupportActors) Names(ctx context.Context, ids []uint) (map[uint]corecont
 		return out, nil
 	}
 	humans := make([]uint, 0, len(ids))
-	support, supported := currentSupport(ctx)
 	for _, id := range ids {
-		switch {
-		case id == 0:
-		case supported && support.IdentityID == id:
-			out[id] = corecontracts.WorkspaceActorName{ID: id, Name: support.OperatorLabel}
-		default:
+		if id != 0 {
 			humans = append(humans, id)
 		}
 	}

@@ -56,6 +56,20 @@ func validDeclarations(module string, declared []coresecurity.Permission) error 
 	return nil
 }
 
+// inRealm refuses a declared permission whose Available excludes the realm
+// in scope (ADR-23 R59.8.3): TenantOnly in the installation, InstallationOnly
+// in a tenant. core authz.SyncCatalogues already filters by realm, so this is
+// defence in depth and never fires in a correct application.
+func inRealm(tenant scope.TenantID, declared []coresecurity.Permission) error {
+	for _, d := range declared {
+		if (tenant == 0 && d.Available == coresecurity.TenantOnly) || (tenant != 0 && d.Available == coresecurity.InstallationOnly) {
+			return errs.New(errs.Invalid, "access.catalogue.outside_realm", "access.access_invalid").
+				With(errs.Field{Path: "available", Code: "access.catalogue.outside_realm", Message: d.Name})
+		}
+	}
+	return nil
+}
+
 func ownedElsewhere(name, owner string) error {
 	return errs.New(errs.Conflict, "access.catalogue.owned_elsewhere", "access.access_conflict").
 		With(errs.Field{Path: "permission", Code: "access.catalogue.owned_elsewhere", Message: name + " (" + owner + ")"})
@@ -73,6 +87,9 @@ func (Catalogue) Sync(ctx context.Context, module string, declared []coresecurit
 		return 0, errs.New(errs.Invalid, "access.catalogue.invalid_module", "access.access_invalid")
 	}
 	if err := validDeclarations(module, declared); err != nil {
+		return 0, err
+	}
+	if err := inRealm(scope.From(ctx).Tenant, declared); err != nil {
 		return 0, err
 	}
 	if len(declared) == 0 {

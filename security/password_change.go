@@ -21,8 +21,11 @@ func PasswordChangeRequired(ctx contractshttp.Context) (bool, error) {
 	if _, handled, _ := corehttp.BearerIdentity(ctx); handled {
 		return false, nil
 	}
+	if supportActor(ctx) {
+		return false, nil
+	}
 	id, err := (&Sessions{}).UserID(ctx)
-	if err != nil || supportIdentity(ctx, id) {
+	if err != nil {
 		return false, nil
 	}
 	var users contracts.UserDirectory = repositories.NewUsers()

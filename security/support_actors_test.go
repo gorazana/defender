@@ -131,33 +131,36 @@ func (a supportApp) Make(any) (any, error) { return a.sessions, nil }
 
 type fixedSupport struct{ actor corecontracts.SupportActor }
 
-func (f fixedSupport) Current(context.Context) (corecontracts.SupportActor, bool) {
-	return f.actor, true
+func (f fixedSupport) Current(_ context.Context, id string) (corecontracts.SupportActor, bool) {
+	return f.actor, id != "" && id == f.actor.SessionID
+}
+func (f fixedSupport) Active(_ context.Context, operator scope.ActorID) (corecontracts.SupportActor, bool) {
+	return f.actor, uint(operator) == f.actor.OperatorID
 }
 func (fixedSupport) Banner(context.Context, uint) (*corecontracts.SupportBanner, error) {
 	return nil, nil
 }
 
-// PERF-F5: Names names the request's own support identity after its operator,
-// like Find and batches only the other identities (identity ids carry no
-// kind since ADR-23 R39: an id that is not the session's goes to Inner).
-func TestSupportActorsNamesSupportIdentityLikeFind(t *testing.T) {
-	support := uint(1<<62) + 5
+// ADR-23 R59.7.2: Find names the support actor in scope after its operator
+// (the shell asks for the actor itself); Names only names accounts, so an
+// account id equal to the operator id is the member's, from Inner.
+func TestSupportActorsNameTheActorAndLeaveAccountsToInner(t *testing.T) {
+	const operator = 7
 	previous := foundation.App
-	foundation.App = supportApp{sessions: fixedSupport{actor: corecontracts.SupportActor{IdentityID: support, OperatorLabel: "Operator"}}}
+	foundation.App = supportApp{sessions: fixedSupport{actor: corecontracts.SupportActor{SessionID: "s", TenantID: 1, OperatorID: operator, OperatorLabel: "Operator"}}}
 	t.Cleanup(func() { foundation.App = previous })
 	inner := &batchingActors{}
 	actors := SupportActors{Inner: inner}
-	ctx := scoped(1, permissionset.With(context.Background()))
-	names, err := actors.Names(ctx, []uint{support, 3})
-	if err != nil || len(names) != 2 {
+	ctx := scope.WithActor(scoped(1, permissionset.With(context.Background())), scope.Actor{Kind: scope.Support, ID: operator})
+	actor, err := actors.Find(ctx, operator)
+	if err != nil || actor == nil || actor.Name != "Operator" {
+		t.Fatalf("support actor = %+v, %v", actor, err)
+	}
+	names, err := actors.Names(ctx, []uint{operator, 3})
+	if err != nil || len(names) != 2 || names[operator].Name != "Person" {
 		t.Fatalf("names = %v, %v", names, err)
 	}
-	actor, err := actors.Find(ctx, support)
-	if err != nil || actor == nil || names[support] != (corecontracts.WorkspaceActorName{ID: support, Name: actor.Name}) || actor.Name != "Operator" {
-		t.Fatalf("support name = %+v, find %+v %v", names[support], actor, err)
-	}
-	if inner.batches != 1 || len(inner.got) != 1 || inner.got[0] != 3 {
+	if inner.batches != 1 || len(inner.got) != 2 {
 		t.Fatalf("inner batches = %d, ids = %v", inner.batches, inner.got)
 	}
 }

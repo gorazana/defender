@@ -3,6 +3,7 @@ package security
 import (
 	"context"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -12,6 +13,7 @@ import (
 	"github.com/gorazana/core/contracts/security/contracttest"
 	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/core/kernel/subject"
+	"github.com/gorazana/defender/contracts"
 	"github.com/gorazana/defender/database/repositories"
 	"github.com/gorazana/defender/internal/storetest"
 	"github.com/gorazana/defender/usecases"
@@ -64,20 +66,25 @@ type identityFixture struct {
 func (f *identityFixture) Identity() coresecurity.Identity { return Identity{} }
 
 func (f *identityFixture) SignIn(t *testing.T, tenant scope.TenantID) coresecurity.Request {
-	id := newAccount(t, f.store, tenant)
+	return signedIn(t, f.store, tenant, newAccount(t, f.store, tenant))
+}
+
+// signedIn returns a request carrying a valid guard session for account id
+// of tenant's realm.
+func signedIn(t *testing.T, s *storetest.Store, tenant scope.TenantID, id uint) request {
+	t.Helper()
 	guard := guardOf(scope.WithTenant(context.Background(), tenant))
 	stamp, err := credentialStamp(guard, id, "hash")
 	if err != nil {
 		t.Fatal(err)
 	}
-	device := "device" + strconv.FormatUint(uint64(id), 10)
-	sessions, where := realmTable(tenant, "account_sessions")
+	device := "device" + strconv.FormatUint(uint64(tenant), 10) + "-" + strconv.FormatUint(uint64(id), 10)
+	sessions, _ := realmTable(tenant, "account_sessions")
 	if tenant == 0 {
-		f.store.Exec(t, `INSERT INTO `+sessions+`(id,user_id,device,address,created_at,last_seen_at) VALUES(?,?,?,?,?,?)`, device, id, "", "", 0, 0)
+		s.Exec(t, `INSERT INTO `+sessions+`(id,user_id,device,address,created_at,last_seen_at) VALUES(?,?,?,?,?,?)`, device, id, "", "", 0, 0)
 	} else {
-		f.store.Exec(t, `INSERT INTO `+sessions+`(tenant_id,id,user_id,device,address,created_at,last_seen_at) VALUES(?,?,?,?,?,?,?)`, tenant, device, id, "", "", 0, 0)
+		s.Exec(t, `INSERT INTO `+sessions+`(tenant_id,id,user_id,device,address,created_at,last_seen_at) VALUES(?,?,?,?,?,?,?)`, tenant, device, id, "", "", 0, 0)
 	}
-	_ = where
 	return request{"auth_" + guard + "_id": strconv.FormatUint(uint64(id), 10), credentialKey(guard): stamp, deviceKey(guard): device}
 }
 
@@ -107,7 +114,7 @@ func (f *permissionsFixture) Account(t *testing.T, tenant scope.TenantID) scope.
 func grantDirect(t *testing.T, s *storetest.Store, tenant scope.TenantID, user uint, permission string) {
 	t.Helper()
 	ctx := scope.WithTenant(context.Background(), tenant)
-	if _, err := (repositories.Catalogue{}).Sync(ctx, "contracttest", []coresecurity.Permission{{Name: permission, Label: permission}}); err != nil {
+	if _, err := (repositories.Catalogue{}).Sync(ctx, "contracttest", []coresecurity.Permission{{Name: permission, Label: permission, Available: coresecurity.Everywhere}}); err != nil {
 		t.Fatal(err)
 	}
 	permissions, where := realmTable(tenant, "permissions")
@@ -138,6 +145,12 @@ func (f *permissionsFixture) GrantUnit(t *testing.T, _ scope.TenantID, _ scope.A
 func (f *permissionsFixture) Units(t *testing.T) contracttest.Units {
 	t.Fatal("Defender has no unit grants")
 	return contracttest.Units{}
+}
+
+// Deactivate makes actor's account inactive; its grants stay stored.
+func (f *permissionsFixture) Deactivate(t *testing.T, tenant scope.TenantID, actor scope.Actor) {
+	users, where := realmTable(tenant, "users")
+	f.store.Exec(t, `UPDATE `+users+` SET status = 'inactive' WHERE `+where+` AND id = ?`, uint(actor.ID))
 }
 
 func TestPermissionsContract(t *testing.T) {
@@ -216,17 +229,43 @@ func (hasher) Make(value string) (string, error) { return "hashed:" + value, nil
 func (hasher) Check(value, hash string) bool     { return hash == "hashed:"+value }
 func (hasher) NeedsRehash(string) bool           { return false }
 
-// mailbox keeps the invitation emails.
+// mailbox keeps the invitation emails (address and body).
 type mailbox struct {
 	mu   sync.Mutex
-	sent []string
+	sent []sentMail
 }
 
-func (m *mailbox) Send(_ context.Context, to, _, _ string) error {
+type sentMail struct{ to, body string }
+
+func (m *mailbox) Send(_ context.Context, to, _, body string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.sent = append(m.sent, to)
+	m.sent = append(m.sent, sentMail{to: to, body: body})
 	return nil
+}
+
+// link waits for the latest invitation mailed to email and returns its token.
+func (m *mailbox) link(t *testing.T, email string) string {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		m.mu.Lock()
+		for i := len(m.sent) - 1; i >= 0; i-- {
+			if m.sent[i].to == email {
+				body := m.sent[i].body
+				m.mu.Unlock()
+				_, token, ok := strings.Cut(body, "/invitation/")
+				if !ok || token == "" {
+					t.Fatalf("invitation mail without a link: %q", body)
+				}
+				return strings.TrimSpace(token)
+			}
+		}
+		m.mu.Unlock()
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("no invitation mailed to %s", email)
+	return ""
 }
 
 type accountsFixture struct {
@@ -243,35 +282,35 @@ func (f *accountsFixture) Accounts() coresecurity.Accounts {
 		}}
 }
 
-// Permissions answers after the invited person accepted: a Defender account
-// is usable, and its grants count, only once its invitation is accepted
-// (an invited account is not active). See the PR's open question.
-func (f *accountsFixture) Permissions() coresecurity.Permissions { return accepted{f.store} }
+// Permissions is Defender's port unchanged: an invited account holds
+// nothing until Accept (ADR-23 R59.7.1).
+func (f *accountsFixture) Permissions() coresecurity.Permissions { return Permissions{} }
 
 func (f *accountsFixture) Catalogue() coresecurity.Catalogue { return repositories.Catalogue{} }
 func (f *accountsFixture) Invites() bool                     { return f.invites }
 
-type accepted struct{ store *storetest.Store }
-
-func (a accepted) accept(ctx context.Context) {
-	tenant := scope.From(ctx).Tenant
-	users, where := realmTable(tenant, "users")
-	_ = a.store.DB.Exec(`UPDATE `+users+` SET status = 'active' WHERE `+where+` AND id = ? AND status = 'invited'`, uint(scope.From(ctx).Actor.ID)).Error
-}
-
-func (a accepted) Allows(ctx context.Context, p string, s ...subject.Ref) (bool, error) {
-	a.accept(ctx)
-	return Permissions{}.Allows(ctx, p, s...)
-}
-
-func (a accepted) AllowsEach(ctx context.Context, p []string) (map[string]bool, error) {
-	a.accept(ctx)
-	return Permissions{}.AllowsEach(ctx, p)
-}
-
-func (a accepted) Where(ctx context.Context, p string) ([]string, bool, error) {
-	a.accept(ctx)
-	return Permissions{}.Where(ctx, p)
+// Accept drives Defender's own accept use case with the token from the
+// captured invitation mail; it never sets the status column directly.
+func (f *accountsFixture) Accept(t *testing.T, tenant scope.TenantID, id scope.ActorID) {
+	t.Helper()
+	ctx := scope.WithTenant(context.Background(), tenant)
+	found, err := f.Accounts().Find(ctx, id)
+	if err != nil || found[id].Email == "" {
+		t.Fatalf("invited account %d: %+v, %v", id, found, err)
+	}
+	token := f.mail.link(t, found[id].Email)
+	var users contracts.UserRepository = repositories.NewUsers()
+	if tenant != 0 {
+		member, _, _, _, err := repositories.NewMemberRepositories(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		users = member
+	}
+	recovery := &usecases.Recovery{Users: users, Passwords: hasher{}, Tokens: repositories.AccountStore{}, Mail: f.mail}
+	if _, err := recovery.Accept(ctx, token, "correct horse battery staple"); err != nil {
+		t.Fatalf("accept %d: %v", id, err)
+	}
 }
 
 func TestAccountsContract(t *testing.T) {
