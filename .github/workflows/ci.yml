@@ -14,7 +14,7 @@ permissions:
   contents: read
 
 env:
-  CORE_CANDIDATE: 0b2a301d12a070ec54cda9ecae945607c0b0ccb7
+  CORE_CANDIDATE: 0d02cde0bf09cbdff640c3e6e86336d240646616
 
 jobs:
   testbench:
@@ -54,7 +54,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: gorazana/tenancy
-          ref: e1f986ddfab5a41a977ef2160c902ad8e258a42d
+          ref: 05ff86bb2923ec613363c936832d930129209ad0
           path: tenancy
           token: ${{ secrets.GORAZANA_CI_TOKEN || secrets.GORAZANA_READ_TOKEN || github.token }}
           persist-credentials: false
@@ -199,7 +199,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: gorazana/tenancy
-          ref: e1f986ddfab5a41a977ef2160c902ad8e258a42d
+          ref: 05ff86bb2923ec613363c936832d930129209ad0
           path: tenancy
           token: ${{ secrets.GORAZANA_CI_TOKEN || secrets.GORAZANA_READ_TOKEN || github.token }}
           persist-credentials: false
