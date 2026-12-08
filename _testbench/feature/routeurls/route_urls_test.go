@@ -60,7 +60,6 @@ func TestAccessRouteURLsAndCrossOwnerProps(t *testing.T) {
 		{"auth.login", "access.login.show", "get", "/login"},
 		{"auth.logout", "access.logout.store", "post", "/logout"},
 		{"auth.account", "access.account.show", "get", "/account"},
-		{"auth.password_change", "access.password_change.show", "get", "/password/change"},
 		{"auth.password_update", "access.account_password.update", "post", "/account/password"},
 	} {
 		row, ok := urls[test.role].(map[string]any)

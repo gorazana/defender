@@ -14,7 +14,7 @@ permissions:
   contents: read
 
 env:
-  CORE_CANDIDATE: 51899db7f8478a41729b9ac9ac123fe41775ceea
+  CORE_CANDIDATE: d03f65402be10436e9557d89d790e6192b37944d
 
 jobs:
   testbench:
@@ -131,8 +131,6 @@ jobs:
           echo 'TESTBENCH_EMAIL=smoke@example.test' >> "$GITHUB_ENV"
           AUTH_SEED_EMAIL=smoke@example.test AUTH_SEED_NAME='Testbench smoke' AUTH_SEED_PASSWORD="$test_password" go run . artisan db:seed
       - name: Verify the production login page and sign-in
-        env:
-          TENANT_LANDLORD_DOMAINS: 127.0.0.1,localhost
         run: |
           setsid ./gorazana testbench serve > testbench-serve.log 2>&1 &
           serve_pid=$!

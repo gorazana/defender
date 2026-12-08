@@ -36,10 +36,9 @@ func (memberAccounts) build(ctx context.Context) (*usecases.MemberAccounts, erro
 	return &usecases.MemberAccounts{
 		Manage: usecases.NewManageUsers(users, roles, permissions, passwords), Users: users, Roles: roles,
 		Records: repositories.PersonAccounts{}, Invitations: recovery(users, passwords),
-		Compose: func(ctx context.Context) usecases.Compose { return security.InviteMail(ctx) },
-		Allows:  security.AccountChecker{}.Allows, Links: links,
+		Allows: security.AccountChecker{}.Allows, Links: links,
 		Audit:   func(ctx context.Context, event corecontracts.AuditEvent) { corehttp.Audit(ctx, event) },
-		Ready:   security.InvitationsReady,
+		Ready:   security.MailReady,
 		Locales: configuredLocales,
 	}, nil
 }

@@ -2,8 +2,7 @@ package usecases
 
 import (
 	"context"
-	"crypto/rand"
-	"io"
+	"errors"
 	"strings"
 
 	coredomain "github.com/gorazana/core/domain"
@@ -22,17 +21,14 @@ const (
 var PerPageOptions = []int{10, 25, 50, 100}
 
 // UserInput carries validated administration form values. Administrators
-// never choose another person's password: a new account receives a generated
-// temporary password (PWD-01) unless it is invited.
+// never choose, see or know another person's password: every new account is
+// invited and its owner chooses one through a one-time link (ADR-23 R62).
 type UserInput struct {
 	Name  string
 	Email string
-	// Status is "active" or "inactive"; empty keeps the current status
-	// (new accounts start active).
-	Status string
-	// Invite creates the account without a password: its owner accepts an
-	// emailed invitation and chooses one.
-	Invite        bool
+	// Status is "active" or "inactive"; empty keeps the current status. A
+	// new account is always invited.
+	Status        string
 	RoleIDs       []uint
 	PermissionIDs []uint
 }
@@ -43,9 +39,6 @@ type ManageUsers struct {
 	roles       contracts.RoleRepository
 	permissions contracts.PermissionRepository
 	passwords   contracts.PasswordHasher
-	// Random is the source of generated temporary passwords; nil uses
-	// crypto/rand. Tests inject a deterministic reader.
-	Random io.Reader
 }
 
 func NewManageUsers(users contracts.UserDirectory, roles contracts.RoleRepository, permissions contracts.PermissionRepository, passwords contracts.PasswordHasher) *ManageUsers {
@@ -111,69 +104,41 @@ func (m *ManageUsers) CanManage(ctx context.Context, actorID uint, target *domai
 	return a.covers(target.EffectivePermissions()), nil
 }
 
-// Create adds an account. Unless it is invited, the account receives a
-// generated temporary password, returned once for the administrator to share,
-// and its owner must choose their own password when they first sign in.
-func (m *ManageUsers) Create(ctx context.Context, actorID uint, input UserInput) (*domain.User, string, error) {
+// Create adds an invited account: its password is the hash of a discarded
+// random secret, so nobody can sign in until its owner redeems an
+// invitation link (Recovery.IssueInvite) and chooses one.
+func (m *ManageUsers) Create(ctx context.Context, actorID uint, input UserInput) (*domain.User, error) {
 	a, err := loadAuthority(ctx, m.users, actorID)
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
 	access, err := checkAccess(ctx, a, m.roles, m.permissions, contracts.UserAccess{RoleIDs: input.RoleIDs, PermissionIDs: input.PermissionIDs})
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
 	email := normalizeEmail(input.Email)
 	taken, err := m.users.EmailTaken(ctx, email, 0)
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
 	if taken {
-		return nil, "", ErrEmailAlreadyRegistered
+		return nil, ErrEmailAlreadyRegistered
 	}
-	var password, temporary string
-	if input.Invite {
-		// Unusable until the invitation is accepted: the secret is discarded.
-		if password, err = randomText(32); err != nil {
-			return nil, "", err
-		}
-	} else {
-		if temporary, err = domain.GenerateTemporaryPassword(m.random()); err != nil {
-			return nil, "", err
-		}
-		password = temporary
-	}
-	hash, err := m.passwords.Make(password)
+	secret, err := randomText(32)
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
-	status := domain.StatusActive
-	if input.Invite {
-		status = domain.StatusInvited
-	} else if input.Status != "" {
-		if !domain.ValidStatus(input.Status) {
-			return nil, "", ErrInvalidAccess
-		}
-		status = input.Status
+	hash, err := m.passwords.Make(secret)
+	if err != nil {
+		return nil, err
 	}
-	user := &domain.User{Name: coredomain.CleanName(input.Name), Email: email, PasswordHash: hash, Status: status, PasswordChangeRequired: !input.Invite}
+	user := &domain.User{Name: coredomain.CleanName(input.Name), Email: email, PasswordHash: hash, Status: domain.StatusInvited}
 	user.CreatedBy = &actorID
 	user.UpdatedBy = &actorID
 	if err := m.users.CreateWithAccess(ctx, user, access); err != nil {
-		return nil, "", err
+		return nil, err
 	}
-	created, err := m.users.Get(ctx, user.ID)
-	if err != nil {
-		return nil, "", err
-	}
-	return created, temporary, nil
-}
-
-func (m *ManageUsers) random() io.Reader {
-	if m.Random != nil {
-		return m.Random
-	}
-	return rand.Reader
+	return m.users.Get(ctx, user.ID)
 }
 
 // Update saves profile fields and replaces the user's roles and direct permissions.
@@ -212,32 +177,118 @@ func (m *ManageUsers) Update(ctx context.Context, actorID, id uint, input UserIn
 	return m.users.Get(ctx, id)
 }
 
-// ResetPassword gives another user a generated temporary password, returned
-// once for the administrator to share. The new hash rotates the account's
-// credential stamp, which ends every session it holds; the person must choose
-// their own password when they next sign in. Nobody resets their own
-// password here (the account page asks for the current one).
-func (m *ManageUsers) ResetPassword(ctx context.Context, actorID, id uint) (*domain.User, string, error) {
-	if actorID == id {
-		return nil, "", ErrProtectedAccess
+// LinkActor is who manages another account's link (ADR-23 R62.4): an
+// account of the realm (Account), or a support session (Account 0), whose
+// authority is only its session's grants (Holds), never an account's.
+type LinkActor struct {
+	Account uint
+	// Holds answers for a support session; nil for an account.
+	Holds func(ctx context.Context, permission string) (bool, error)
+}
+
+// ErrSelfLink refuses a link an administrator would issue for their own
+// account: the account page and "Forgot password?" serve oneself.
+var ErrSelfLink = errors.New("you cannot send yourself an account link")
+
+// linkTarget loads id for a link action of actor: never oneself; within the
+// actor's authority (it covers the target's effective permissions); an
+// owner-standing target only by an owner, and never by a support session.
+func (m *ManageUsers) linkTarget(ctx context.Context, actor LinkActor, id uint) (*domain.User, error) {
+	if actor.Account != 0 && actor.Account == id {
+		return nil, ErrSelfLink
 	}
-	_, target, err := m.authorizeTarget(ctx, actorID, id)
+	if actor.Account == 0 {
+		if actor.Holds == nil {
+			return nil, ErrProtectedAccess
+		}
+		target, err := m.users.Get(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		if ownerStanding(target) {
+			return nil, ErrProtectedAccess
+		}
+		for _, permission := range target.EffectivePermissions() {
+			held, err := actor.Holds(ctx, permission.Name)
+			if err != nil {
+				return nil, err
+			}
+			if !held {
+				return nil, ErrProtectedAccess
+			}
+		}
+		return target, nil
+	}
+	a, target, err := m.authorizeTarget(ctx, actor.Account, id)
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
-	temporary, err := domain.GenerateTemporaryPassword(m.random())
+	if ownerStanding(target) && !ownerStanding(a.actor) {
+		return nil, ErrProtectedAccess
+	}
+	return target, nil
+}
+
+// ownerStanding reports a tenant owner (the owner role, ADR-23 R43).
+func ownerStanding(user *domain.User) bool {
+	for _, role := range user.Roles {
+		if role.Name == OwnerRoleName {
+			return true
+		}
+	}
+	return false
+}
+
+// OwnerRoleName is the machine name of a tenant's owner role
+// (repositories.OwnerRole).
+const OwnerRoleName = "owner"
+
+// ResetLink sends another account a password reset link (ADR-23 R62.4):
+// Recovery.IssueReset with ShowAndMail. The link is returned once for the
+// administrator to show; the person chooses their own password and every
+// session of the account ends when they do.
+func (m *ManageUsers) ResetLink(ctx context.Context, actor LinkActor, id uint, recovery *Recovery) (*domain.User, Link, error) {
+	target, err := m.linkTarget(ctx, actor, id)
 	if err != nil {
-		return nil, "", err
+		return nil, Link{}, err
 	}
-	hash, err := m.passwords.Make(temporary)
+	link, err := recovery.IssueReset(ctx, target, ShowAndMail)
+	return target, link, err
+}
+
+// CancelResetLink withdraws another account's pending reset links.
+func (m *ManageUsers) CancelResetLink(ctx context.Context, actor LinkActor, id uint, recovery *Recovery) (*domain.User, bool, error) {
+	target, err := m.linkTarget(ctx, actor, id)
 	if err != nil {
-		return nil, "", err
+		return nil, false, err
 	}
-	if err := m.users.UpdatePassword(ctx, id, hash, actorID, true); err != nil {
-		return nil, "", err
+	revoked, err := recovery.RevokeLinks(ctx, target, contracts.TokenReset, nil)
+	return target, revoked, err
+}
+
+// InvitationLink issues a new invitation link for an invited account
+// (every earlier one stops working), returned once.
+func (m *ManageUsers) InvitationLink(ctx context.Context, actor LinkActor, id uint, recovery *Recovery) (*domain.User, Link, error) {
+	target, err := m.linkTarget(ctx, actor, id)
+	if err != nil {
+		return nil, Link{}, err
 	}
-	target.PasswordChangeRequired = true
-	return target, temporary, nil
+	link, err := recovery.IssueInvite(ctx, target, ShowAndMail)
+	return target, link, err
+}
+
+// WithdrawInvitation withdraws a pending invitation: its links stop working
+// and the invited account is deleted with its grants.
+func (m *ManageUsers) WithdrawInvitation(ctx context.Context, actor LinkActor, id uint, recovery *Recovery) (*domain.User, error) {
+	target, err := m.linkTarget(ctx, actor, id)
+	if err != nil {
+		return nil, err
+	}
+	if target.Status != domain.StatusInvited {
+		return nil, ErrNotInvited
+	}
+	_, err = recovery.RevokeLinks(ctx, target, contracts.TokenInvite, m.users.Delete)
+	return target, err
 }
 
 func (m *ManageUsers) Delete(ctx context.Context, actorID, id uint) error {
@@ -334,16 +385,10 @@ func (m *ManageUsers) Manageable(ctx context.Context, actorID, id uint) (*domain
 	return target, err
 }
 
-// Invitable returns an invited account the actor may manage.
-func (m *ManageUsers) Invitable(ctx context.Context, actorID, id uint) (*domain.User, error) {
-	_, target, err := m.authorizeTarget(ctx, actorID, id)
-	if err != nil {
-		return nil, err
-	}
-	if target.Status != domain.StatusInvited {
-		return nil, ErrNotInvited
-	}
-	return target, nil
-}
-
 func normalizeEmail(email string) string { return strings.ToLower(strings.TrimSpace(email)) }
+
+// Pending lists the realm's pending links of purpose (contracts.TokenInvite
+// or TokenReset), without their secrets.
+func (m *ManageUsers) Pending(ctx context.Context, recovery *Recovery, purpose string) ([]PendingLink, error) {
+	return recovery.Pending(ctx, purpose, m.users.GetMany)
+}

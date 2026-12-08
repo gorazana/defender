@@ -34,8 +34,6 @@ var AuditTypes = []audit.Type{
 	{Name: "access.user.two_factor_reset", Version: 1},
 	{Name: "access.user.updated", Version: 1},
 	{Name: "access.user.password_replaced", Version: 1},
-	// PWD-01: an administrator gave the account a generated temporary password.
-	{Name: "access.user.password_reset", Version: 1},
 	{Name: "access.user.status_changed", Version: 1},
 	{Name: "access.user.deleted", Version: 1},
 	{Name: "access.user.bulk_changed", Version: 1},
@@ -46,6 +44,10 @@ var AuditTypes = []audit.Type{
 	{Name: "access.role.deleted", Version: 1},
 	{Name: "access.role.bulk_deleted", Version: 1},
 	{Name: "access.request.rate_limited", Version: 1},
+	// One-time account links (ADR-23 R62.5): never the token or URL.
+	{Name: "access.link.issued", Version: 1},
+	{Name: "access.link.revoked", Version: 1},
+	{Name: "access.link.redeemed", Version: 1},
 }
 
 // record writes one Access event; action is "<subject>.<verb>".

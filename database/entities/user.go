@@ -16,16 +16,13 @@ type User struct {
 	LastSignInAt      *time.Time
 	EmailVerifiedAt   *time.Time
 	PasswordChangedAt *time.Time
-	// PasswordChangeRequired holds a generated temporary password's owner
-	// until they choose their own.
-	PasswordChangeRequired bool
-	MfaEnabledAt           *time.Time
-	CreatedBy              *uint
-	CreatedAt              time.Time
-	UpdatedBy              *uint
-	UpdatedAt              time.Time
-	Roles                  []Role       `gorm:"many2many:role_user"`
-	Permissions            []Permission `gorm:"many2many:permission_user"`
+	MfaEnabledAt      *time.Time
+	CreatedBy         *uint
+	CreatedAt         time.Time
+	UpdatedBy         *uint
+	UpdatedAt         time.Time
+	Roles             []Role       `gorm:"many2many:role_user"`
+	Permissions       []Permission `gorm:"many2many:permission_user"`
 }
 
 // Factory binds test-data defaults to the persistence entity, keeping the domain independent.

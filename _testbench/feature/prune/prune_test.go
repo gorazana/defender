@@ -147,7 +147,7 @@ func TestPrunePermissionsRemovesOneModuleOnly(t *testing.T) {
 			t.Fatalf("installed tenant permissions = %d, %v", len(installed), err)
 		}
 		for _, permission := range installed {
-			grant := entities.MemberPermissionUser{PermissionID: permission.ID, UserID: uint(owner)}
+			grant := entities.MemberPermissionUser{PermissionID: permission.ID, UserID: uint(owner.Account)}
 			grant.TenantID = db.Tenant()
 			if err := db.Create(&grant); err != nil {
 				t.Fatal(err)

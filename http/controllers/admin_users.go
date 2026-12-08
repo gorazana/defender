@@ -1,7 +1,7 @@
 package controllers
 
 import (
-	"errors"
+	"context"
 	"net/url"
 	"strconv"
 	"strings"
@@ -410,21 +410,20 @@ func (c *AdminController) usersPageProps(ctx contractshttp.Context, page contrac
 		}
 
 		rows = append(rows, props.UserRowView{
-			PersonFields:           personFields[user.ID],
-			PasswordChangeRequired: user.PasswordChangeRequired,
-			ID:                     user.ID,
-			Key:                    idValue(user.ID),
-			Name:                   user.Name,
-			Email:                  user.Email,
-			Status:                 user.Status,
-			Roles:                  roleNames,
-			LastActive:             lastActive,
-			LastActiveAt:           lastActiveAt,
-			CreatedAt:              user.CreatedAt.Format("2 Jan 2006"),
-			CreatedAtISO:           user.CreatedAt.UTC().Format(time.RFC3339),
-			ViewURL:                viewURL,
-			Menu:                   items,
-			IsSelf:                 isSelf,
+			PersonFields: personFields[user.ID],
+			ID:           user.ID,
+			Key:          idValue(user.ID),
+			Name:         user.Name,
+			Email:        user.Email,
+			Status:       user.Status,
+			Roles:        roleNames,
+			LastActive:   lastActive,
+			LastActiveAt: lastActiveAt,
+			CreatedAt:    user.CreatedAt.Format("2 Jan 2006"),
+			CreatedAtISO: user.CreatedAt.UTC().Format(time.RFC3339),
+			ViewURL:      viewURL,
+			Menu:         items,
+			IsSelf:       isSelf,
 		})
 	}
 
@@ -549,8 +548,13 @@ func (c *AdminController) usersPageProps(ctx contractshttp.Context, page contrac
 	} else if errs.KindOf(err) != errs.NotFound {
 		return props.UsersPage{}, err
 	}
+	invitations, err := c.pendingInvitations(ctx, view)
+	if err != nil {
+		return props.UsersPage{}, err
+	}
 	return props.UsersPage{
-		OneTimeReveal: pullTemporaryPassword(ctx),
+		LinkReveal:    pullLinkReveal(ctx),
+		Invitations:   invitations,
 		Rows:          rows,
 		Total:         page.Total,
 		Query:         props.UserQueryView{Search: query.Search, Status: query.Status, RoleID: query.RoleID, Sort: query.Sort, Page: query.Page, PerPage: query.PerPage},
@@ -643,8 +647,15 @@ func (c *AdminController) buildUserViewDrawer(ctx contractshttp.Context, actorID
 		DeleteAction:      base + "/delete",
 	}
 
-	if user.Status == domain.StatusInvited && manageable && gate.Allows("access.users.invite", nil) {
+	if user.Status == domain.StatusInvited && manageable && !isSelf && gate.Allows("access.users.invite", nil) {
 		viewData.InviteAction = base + "/invitation"
+		viewData.WithdrawAction = base + "/invitation/withdraw"
+	}
+	if user.Active() && manageable && !isSelf && gate.Allows("access.users.reset_password", nil) {
+		viewData.ResetLinkAction = base + "/reset-link"
+		if c.resetPending(ctx, user.ID) {
+			viewData.CancelResetAction = base + "/reset-link/cancel"
+		}
 	}
 	if user.TwoFactorAt != nil && manageable && !isSelf && gate.Allows("access.users.reset_mfa", nil) {
 		viewData.ResetTwoFactorAction = base + "/two-factor/reset"
@@ -705,12 +716,10 @@ func (c *AdminController) buildUserFormDrawer(ctx contractshttp.Context, actorID
 	}
 
 	action := usersPath
-	passwordAction := ""
 	title := tr(ctx, "new_user")
 	subtitle := tr(ctx, "new_user_subtitle")
 	if !creating {
 		action = idPath(usersPath+"/", user.ID, "")
-		passwordAction = idPath(usersPath+"/", user.ID, "/password")
 		title = tr(ctx, "edit_user")
 		subtitle = tr(ctx, "edit_user_subtitle")
 	}
@@ -725,9 +734,8 @@ func (c *AdminController) buildUserFormDrawer(ctx contractshttp.Context, actorID
 		RoleOptions:      roleViews,
 		PermissionGroups: groupViews,
 		Action:           action,
-		PasswordAction:   passwordAction,
 		ReturnURL:        view.URL(),
-		CanInvite:        creating && facades.Gate(ctx).Allows("access.users.invite", nil) && security.InvitationsReady(ctx),
+		MailReady:        creating && security.MailReady(ctx),
 	}
 
 	kind := "create"
@@ -744,10 +752,16 @@ func (c *AdminController) buildUserFormDrawer(ctx contractshttp.Context, actorID
 	}
 }
 
+// StoreUser creates an invited account and issues its invitation link,
+// shown once to the creator and emailed when mail is delivered (ADR-23
+// R62.4). Nobody chooses or sees another person's password.
 func (c *AdminController) StoreUser(ctx contractshttp.Context) contractshttp.Response {
 	view := returnedView(ctx, usersPath)
 	actorID, denied := actor(ctx, "access.users.create", view.URL())
 	if denied != nil {
+		return denied
+	}
+	if denied := peopleOnlyResponse(ctx, view.URL()); denied != nil {
 		return denied
 	}
 	form := view.At(usersPath + "/create")
@@ -755,22 +769,79 @@ func (c *AdminController) StoreUser(ctx contractshttp.Context) contractshttp.Res
 	if err != nil {
 		return failure(ctx, err, form, view.URL(), nil)
 	}
-	if input.Invite && !facades.Gate(ctx).Allows("access.users.invite", nil) {
-		return corehttp.ForbiddenResponse(ctx)
-	}
-	user, temporary, err := c.users.Create(ctx, actorID, input)
+	user, err := c.users.Create(ctx, actorID, input)
 	if err != nil {
 		return failure(ctx, err, form, view.URL(), userOld(input))
 	}
 	record(ctx, "user.created", corecontracts.AuditSuccess, "user", user.ID, user.Name, userChanges(nil, user), nil)
-	if user.Status == domain.StatusInvited {
-		if err := c.recovery.Invite(ctx, user, security.InviteMail(ctx)); err != nil && !errors.Is(err, usecases.ErrTooManyRequests) {
-			return failure(ctx, err, view.URL(), view.URL(), nil)
-		}
-		record(ctx, "user.invited", corecontracts.AuditSuccess, "user", user.ID, user.Name, nil, nil)
-		return done(ctx, contractshttp.StatusCreated, tr(ctx, "invitation_sent", map[string]any{"email": user.Email}), view.URL(), user)
+	link, err := c.recovery.IssueInvite(ctx, user, usecases.ShowAndMail)
+	if err != nil {
+		return failure(ctx, err, view.URL(), view.URL(), nil)
 	}
-	return revealed(ctx, contractshttp.StatusCreated, tr(ctx, "user_added", map[string]any{"name": user.Name}), view.URL(), user, temporaryPassword{user: user, password: temporary})
+	return revealLink(ctx, contractshttp.StatusCreated, linkMessage(ctx, "user_invited", user, link), view.URL(), user, user, link)
+}
+
+// linkMessage confirms an issued link and says whether it was also emailed.
+func linkMessage(ctx contractshttp.Context, key string, user *domain.User, link usecases.Link) string {
+	if link.Mailed {
+		key += "_mailed"
+	}
+	return tr(ctx, key, map[string]any{"name": user.Name, "email": user.Email})
+}
+
+// peopleOnlyResponse refuses a bearer API credential: a link is returned
+// only to a person (ADR-23 R62.1).
+func peopleOnlyResponse(ctx contractshttp.Context, back string) contractshttp.Response {
+	if scope.From(ctx).Actor.Kind == scope.Service {
+		return corehttp.FailedResponse(ctx, contractshttp.StatusForbidden, tr(ctx, "link_people_only"), corehttp.ResponseOptions{Redirect: back, Namespace: adminNamespace})
+	}
+	return nil
+}
+
+// linkActor is the request's actor for a link action: its account, or a
+// support session whose authority is its session's grants only (ADR-23
+// R62.4).
+func linkActor(ctx contractshttp.Context, actorID uint) usecases.LinkActor {
+	if scope.From(ctx).Actor.Kind == scope.Support {
+		return usecases.LinkActor{Holds: func(_ context.Context, permission string) (bool, error) {
+			return security.Permissions{}.Allows(ctx, permission)
+		}}
+	}
+	return usecases.LinkActor{Account: actorID}
+}
+
+// pendingInvitations lists the realm's pending invitations for a viewer who
+// may manage invitations (no link: links are shown only once).
+func (c *AdminController) pendingInvitations(ctx contractshttp.Context, view listView) ([]props.PendingInvitationView, error) {
+	if !facades.Gate(ctx).Allows("access.users.invite", nil) {
+		return nil, nil
+	}
+	pending, err := c.users.Pending(ctx, c.recovery, contracts.TokenInvite)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]props.PendingInvitationView, 0, len(pending))
+	for _, p := range pending {
+		base := idPath(usersPath+"/", p.User.ID, "")
+		out = append(out, props.PendingInvitationView{ID: p.User.ID, Key: idValue(p.User.ID), Name: p.User.Name, Email: p.User.Email,
+			IssuedAt: p.IssuedAt.UTC().Format(time.RFC3339), ExpiresAt: p.Expires.UTC().Format(time.RFC3339), ViewURL: view.At(base),
+			NewLinkAction: base + "/invitation", WithdrawAction: base + "/invitation/withdraw"})
+	}
+	return out, nil
+}
+
+// resetPending reports whether the account has a pending reset link.
+func (c *AdminController) resetPending(ctx contractshttp.Context, id uint) bool {
+	pending, err := c.users.Pending(ctx, c.recovery, contracts.TokenReset)
+	if err != nil {
+		return false
+	}
+	for _, p := range pending {
+		if p.User.ID == id {
+			return true
+		}
+	}
+	return false
 }
 
 // ResetTwoFactor turns off another account's two-step verification so its
@@ -802,26 +873,81 @@ func (c *AdminController) ResetTwoFactor(ctx contractshttp.Context) contractshtt
 	return done(ctx, contractshttp.StatusOK, tr(ctx, "two_step_verification_was_reset", map[string]any{"name": user.Name}), view.URL(), nil)
 }
 
-// ResendInvitation sends a new invitation to an invited account.
-func (c *AdminController) ResendInvitation(ctx contractshttp.Context) contractshttp.Response {
+// linkRequest reads the route's account for a link action that needs
+// permission; Service actors are refused.
+func (c *AdminController) linkRequest(ctx contractshttp.Context, permission string) (usecases.LinkActor, uint, listView, contractshttp.Response) {
 	view := returnedView(ctx, usersPath)
-	actorID, denied := actor(ctx, "access.users.invite", view.URL())
+	actorID, denied := actor(ctx, permission, view.URL())
 	if denied != nil {
-		return denied
+		return usecases.LinkActor{}, 0, view, denied
+	}
+	if denied := peopleOnlyResponse(ctx, view.URL()); denied != nil {
+		return usecases.LinkActor{}, 0, view, denied
 	}
 	id, err := requests.RouteID(ctx, "id")
 	if err != nil {
-		return failure(ctx, err, view.URL(), view.URL(), nil)
+		return usecases.LinkActor{}, 0, view, failure(ctx, err, view.URL(), view.URL(), nil)
 	}
-	user, err := c.users.Invitable(ctx, actorID, id)
-	if err == nil {
-		err = c.recovery.Invite(ctx, user, security.InviteMail(ctx))
+	return linkActor(ctx, actorID), id, view, nil
+}
+
+// ResendInvitation issues a new invitation link for an invited account,
+// shown once; every earlier link stops working (ADR-23 R62.4).
+func (c *AdminController) ResendInvitation(ctx contractshttp.Context) contractshttp.Response {
+	who, id, view, denied := c.linkRequest(ctx, "access.users.invite")
+	if denied != nil {
+		return denied
 	}
+	user, link, err := c.users.InvitationLink(ctx, who, id, c.recovery)
 	if err != nil {
 		return failure(ctx, err, view.URL(), view.URL(), nil)
 	}
-	record(ctx, "user.invited", corecontracts.AuditSuccess, "user", user.ID, user.Name, nil, nil)
-	return done(ctx, contractshttp.StatusOK, tr(ctx, "invitation_sent", map[string]any{"email": user.Email}), view.URL(), nil)
+	return revealLink(ctx, contractshttp.StatusOK, linkMessage(ctx, "invitation_link_issued", user, link), view.URL(), nil, user, link)
+}
+
+// WithdrawInvitation withdraws a pending invitation: its links stop working
+// and the invited account is deleted.
+func (c *AdminController) WithdrawInvitation(ctx contractshttp.Context) contractshttp.Response {
+	who, id, view, denied := c.linkRequest(ctx, "access.users.invite")
+	if denied != nil {
+		return denied
+	}
+	user, err := c.users.WithdrawInvitation(ctx, who, id, c.recovery)
+	if err != nil {
+		return failure(ctx, err, view.URL(), view.URL(), nil)
+	}
+	record(ctx, "user.deleted", corecontracts.AuditSuccess, "user", user.ID, user.Name, userChanges(user, &domain.User{}), map[string]string{"reason": "invitation_withdrawn"})
+	unlinkPerson(ctx, user.ID, realmAccount(ctx))
+	return done(ctx, contractshttp.StatusOK, tr(ctx, "invitation_withdrawn", map[string]any{"name": user.Name}), view.URL(), nil)
+}
+
+// SendResetLink sends another account a password reset link, shown once to
+// the administrator and emailed when mail is delivered (ADR-23 R62.4). The
+// person chooses their own password; every session of the account ends
+// when they do.
+func (c *AdminController) SendResetLink(ctx contractshttp.Context) contractshttp.Response {
+	who, id, view, denied := c.linkRequest(ctx, "access.users.reset_password")
+	if denied != nil {
+		return denied
+	}
+	user, link, err := c.users.ResetLink(ctx, who, id, c.recovery)
+	if err != nil {
+		return failure(ctx, err, view.URL(), view.URL(), nil)
+	}
+	return revealLink(ctx, contractshttp.StatusOK, linkMessage(ctx, "reset_link_issued", user, link), view.URL(), nil, user, link)
+}
+
+// CancelResetLink withdraws another account's pending reset link.
+func (c *AdminController) CancelResetLink(ctx contractshttp.Context) contractshttp.Response {
+	who, id, view, denied := c.linkRequest(ctx, "access.users.reset_password")
+	if denied != nil {
+		return denied
+	}
+	user, _, err := c.users.CancelResetLink(ctx, who, id, c.recovery)
+	if err != nil {
+		return failure(ctx, err, view.URL(), view.URL(), nil)
+	}
+	return done(ctx, contractshttp.StatusOK, tr(ctx, "reset_link_cancelled", map[string]any{"name": user.Name}), view.URL(), nil)
 }
 
 func (c *AdminController) UpdateUser(ctx contractshttp.Context) contractshttp.Response {
@@ -846,30 +972,6 @@ func (c *AdminController) UpdateUser(ctx contractshttp.Context) contractshttp.Re
 	}
 	record(ctx, "user.updated", corecontracts.AuditSuccess, "user", user.ID, user.Name, userChanges(before, user), nil)
 	return done(ctx, contractshttp.StatusOK, tr(ctx, "changes_saved", map[string]any{"name": user.Name}), view.URL(), user)
-}
-
-// ResetUserPassword gives another account a generated temporary password,
-// shown once to the administrator. The new hash rotates the account's
-// credential stamp, so every session it holds ends; its owner must choose a
-// new password when they next sign in. It needs the permission that edits
-// the account (as replacing a password did before PWD-01).
-func (c *AdminController) ResetUserPassword(ctx contractshttp.Context) contractshttp.Response {
-	view := returnedView(ctx, usersPath)
-	actorID, denied := actor(ctx, "access.users.update", view.URL())
-	if denied != nil {
-		return denied
-	}
-	id, err := requests.RouteID(ctx, "id")
-	if err != nil {
-		return failure(ctx, err, view.URL(), view.URL(), nil)
-	}
-	user, temporary, err := c.users.ResetPassword(ctx, actorID, id)
-	if err != nil {
-		return failure(ctx, err, view.URL(), view.URL(), nil)
-	}
-	// The value is never recorded: only that an operator reset it.
-	record(ctx, "user.password_reset", corecontracts.AuditSuccess, "user", user.ID, user.Name, []corecontracts.AuditChange{{Field: "password", After: "reset"}}, map[string]string{"change_required": "true"})
-	return revealed(ctx, contractshttp.StatusOK, tr(ctx, "password_reset_done", map[string]any{"name": user.Name}), view.URL(), nil, temporaryPassword{user: user, password: temporary})
 }
 
 // UserStatus activates or deactivates one account from its row menu or drawer.

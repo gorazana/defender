@@ -14,7 +14,6 @@ import (
 	corehttp "github.com/gorazana/core/http"
 	"github.com/gorazana/core/module"
 	"github.com/gorazana/defender/contracts"
-	"github.com/gorazana/defender/http/middleware"
 	"github.com/gorazana/defender/http/props"
 	"github.com/gorazana/defender/http/requests"
 	"github.com/gorazana/defender/labels"
@@ -258,10 +257,6 @@ func (c *Controller) ChangePassword(ctx contractshttp.Context) contractshttp.Res
 }
 
 func loginDestination(ctx contractshttp.Context) string {
-	// A temporary password is replaced before anything else (PWD-01).
-	if required, err := security.PasswordChangeRequired(ctx); err == nil && required {
-		return middleware.PasswordChangePath
-	}
 	// The core.identity stage authenticated this request before it signed
 	// in, so its scope still holds the anonymous actor. Decide for the actor
 	// Defender's identity now reads from this session, the one the next

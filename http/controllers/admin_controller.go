@@ -213,6 +213,10 @@ func failure(ctx contractshttp.Context, err error, form, index string, old map[s
 		return corehttp.FailedResponse(ctx, contractshttp.StatusConflict, corehttp.Text(ctx, "access.you_cant_delete_a_role_you", nil), corehttp.ResponseOptions{Redirect: form, Namespace: adminNamespace})
 	case errors.Is(err, usecases.ErrNotInvited):
 		return corehttp.FailedResponse(ctx, contractshttp.StatusConflict, corehttp.Text(ctx, "access.this_account_is_not_waiting_for_an_invitation", nil), corehttp.ResponseOptions{Redirect: index, Namespace: adminNamespace})
+	case errors.Is(err, usecases.ErrSelfLink):
+		return corehttp.FailedResponse(ctx, contractshttp.StatusForbidden, corehttp.Text(ctx, "access.link_self", nil), corehttp.ResponseOptions{Redirect: index, Namespace: adminNamespace})
+	case errors.Is(err, usecases.ErrNotActive):
+		return corehttp.FailedResponse(ctx, contractshttp.StatusConflict, corehttp.Text(ctx, "access.account_not_active", nil), corehttp.ResponseOptions{Redirect: index, Namespace: adminNamespace})
 	case errors.Is(err, usecases.ErrTooManyRequests):
 		return corehttp.FailedResponse(ctx, contractshttp.StatusTooManyRequests, corehttp.Text(ctx, "access.too_many_attempts", nil), corehttp.ResponseOptions{Redirect: index, Namespace: adminNamespace})
 	case errors.Is(err, usecases.ErrInvalidCredentials):

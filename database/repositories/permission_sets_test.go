@@ -202,7 +202,7 @@ func TestTenantGrantWritesInvalidateTheRequestPermissionSets(t *testing.T) {
 		return users.SetStatus(ctx, []uint{ada.ID}, domain.StatusActive, ada.ID)
 	})
 	mustBump("MemberUsers.AddRole", func() error { return users.AddRole(ctx, []uint{ada.ID}, role.ID) })
-	mustBump("MemberUsers.UpdatePassword", func() error { return users.UpdatePassword(ctx, ada.ID, "new", ada.ID, false) })
+	mustBump("MemberUsers.UpdatePassword", func() error { return users.UpdatePassword(ctx, ada.ID, "new", ada.ID) })
 	mustBump("MemberRoles.Delete", func() error { return roles.Delete(ctx, role.ID) })
 	mustBump("MemberUsers.Delete", func() error { return users.Delete(ctx, ada.ID) })
 	if check() {

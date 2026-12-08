@@ -118,38 +118,58 @@ func login(t *testing.T, app contractsfoundation.Application, email, secret stri
 	return c
 }
 
-// chooseOwnPassword signs in with a temporary password and checks the forced
-// change (PWD-01): pages redirect to the change page, JSON session requests
-// are refused with the reason, the temporary password cannot be kept, and the
-// chosen one clears the hold.
-func chooseOwnPassword(t *testing.T, app contractsfoundation.Application, email, temporary, chosen string) *client {
+// tokenPath is the path of an absolute one-time link (ADR-23 R62.1).
+func tokenPath(t *testing.T, link string) string {
+	t.Helper()
+	parsed, err := url.Parse(link)
+	if err != nil || (!strings.HasPrefix(parsed.Path, "/invitation/") && !strings.HasPrefix(parsed.Path, "/reset-password/")) {
+		t.Fatalf("not an account link: %q", link)
+	}
+	return parsed.Path
+}
+
+// acceptInvitation accepts an invitation link through Defender's own
+// accept route, choosing chosen; the accept signs the person in.
+func acceptInvitation(t *testing.T, app contractsfoundation.Application, link, chosen string) *client {
 	t.Helper()
 	c := &client{t: t, app: app}
-	c.get("/login")
-	expect(t, c.post("/login", url.Values{"email": {email}, "password": {temporary}}), http.StatusSeeOther, "/password/change")
-	response, _ := c.get("/admin/users")
-	expect(t, response, http.StatusSeeOther, "/password/change")
-	response, body := c.do(http.MethodGet, "/api/me", nil, "application/json")
-	if response.StatusCode != http.StatusForbidden || !strings.Contains(body, `"reason":"password_change_required"`) {
-		t.Fatalf("JSON while held = %d %s", response.StatusCode, body)
-	}
-	if page := c.visit("/password/change"); page.Component != "access/auth/RequiredPassword" || page.Props["email"] != email {
-		t.Fatalf("change page = %s %v", page.Component, page.Props["email"])
-	}
-	expect(t, c.post("/password/change", url.Values{"password": {temporary}, "password_confirmation": {temporary}}), http.StatusSeeOther, "/password/change")
-	expect(t, c.post("/password/change", url.Values{"password": {chosen}, "password_confirmation": {"different"}}), http.StatusSeeOther, "/password/change")
-	response = c.post("/password/change", url.Values{"password": {chosen}, "password_confirmation": {chosen}})
-	if response.StatusCode != http.StatusSeeOther || response.Header.Get("Location") == "/password/change" {
-		t.Fatalf("choosing a password = %d %q", response.StatusCode, response.Header.Get("Location"))
-	}
-	if response, _ := c.get("/account"); response.StatusCode != http.StatusOK {
-		t.Fatalf("still held after choosing: %d %q", response.StatusCode, response.Header.Get("Location"))
-	}
-	if response, _ := c.get("/password/change"); response.StatusCode != http.StatusSeeOther {
-		t.Fatal("the change page is offered without a temporary password")
+	path := tokenPath(t, link)
+	c.get(path)
+	response := c.post(path, url.Values{"password": {chosen}, "password_confirmation": {chosen}})
+	if response.StatusCode != http.StatusSeeOther || response.Header.Get("Location") == path {
+		t.Fatalf("accepting %s = %d %q", path, response.StatusCode, response.Header.Get("Location"))
 	}
 	c.get("/account") // refresh the rotated CSRF token
 	return c
+}
+
+// redeemStatus posts a password to an account link and returns the status
+// of Defender's JSON answer.
+func redeemStatus(t *testing.T, app contractsfoundation.Application, link, chosen string) int {
+	t.Helper()
+	c := &client{t: t, app: app}
+	path := tokenPath(t, link)
+	c.get(path)
+	if strings.HasPrefix(path, "/reset-password/") {
+		path = "/api" + path
+	}
+	response, _ := c.do(http.MethodPost, path, url.Values{"password": {chosen}, "password_confirmation": {chosen}}, "application/json")
+	return response.StatusCode
+}
+
+// revealedLink reads the one-time link of the next users page (ADR-23
+// R62.1) and checks that a second render does not show it again.
+func revealedLink(t *testing.T, admin *client, path, email, purpose string) string {
+	t.Helper()
+	reveal, _ := admin.visit(path).Props["linkReveal"].(map[string]any)
+	link, _ := reveal["url"].(string)
+	if reveal == nil || reveal["email"] != email || reveal["purpose"] != purpose || link == "" {
+		t.Fatalf("one-time %s link = %v", purpose, reveal)
+	}
+	if again := admin.visit(path); again.Props["linkReveal"] != nil {
+		t.Fatalf("the %s link was shown twice", purpose)
+	}
+	return link
 }
 
 func adminID(t *testing.T, app contractsfoundation.Application) uint {
@@ -500,15 +520,53 @@ func TestWorkspaceAndUserAdministration(t *testing.T) {
 		t.Fatal(err)
 	}
 	clerkID := strconvU(clerkRecord.ID)
-	// PWD-01: the generated password is revealed on the next users page only.
-	revealPage := admin.visit("/admin/users?sort=newest")
-	reveal, _ := revealPage.Props["oneTimeReveal"].(map[string]any)
-	clerkTemporary, _ := reveal["value"].(string)
-	if reveal == nil || reveal["email"] != "clerk@example.test" || len(clerkTemporary) != 16 || !clerkRecord.PasswordChangeRequired {
-		t.Fatalf("one-time reveal = %v, flagged %v", reveal, clerkRecord.PasswordChangeRequired)
+	// ADR-23 R62: every new account is invited; its invitation link is
+	// shown once on the next users page, and nobody chooses its password.
+	if clerkRecord.Status != "invited" {
+		t.Fatalf("new account status = %q, want invited", clerkRecord.Status)
 	}
-	if again := admin.visit("/admin/users?sort=newest"); again.Props["oneTimeReveal"] != nil {
-		t.Fatal("the temporary password was shown twice")
+	firstLink := revealedLink(t, admin, "/admin/users?sort=newest", "clerk@example.test", "invitation")
+	pendingPage := admin.visit("/admin/users")
+	pending, _ := pendingPage.Props["invitations"].([]any)
+	listedClerk := false
+	for _, p := range pending {
+		pm, _ := p.(map[string]any)
+		if pm["email"] == "clerk@example.test" && pm["newLinkAction"] == "/admin/users/"+clerkID+"/invitation" {
+			listedClerk = true
+		}
+	}
+	pendingJSON, _ := json.Marshal(pendingPage.Props)
+	if !listedClerk || strings.Contains(string(pendingJSON), tokenPath(t, firstLink)) {
+		t.Fatalf("pending invitations = %v (the link must not be listed)", pending)
+	}
+	// New link: the old link stops working, the new one works.
+	expect(t, admin.post("/admin/users/"+clerkID+"/invitation", url.Values{"return": {"/admin/users"}}), http.StatusSeeOther, "/admin/users")
+	clerkLink := revealedLink(t, admin, "/admin/users", "clerk@example.test", "invitation")
+	if clerkLink == firstLink {
+		t.Fatal("a new invitation link repeated the old one")
+	}
+	if status := redeemStatus(t, app, firstLink, password); status != http.StatusUnprocessableEntity {
+		t.Fatalf("a replaced invitation link answered %d", status)
+	}
+	// Withdraw: the invited account goes and its link fails.
+	expect(t, admin.post("/admin/users", url.Values{"name": {"Temp Hire"}, "email": {"temp@example.test"}}), http.StatusSeeOther, "/admin/users")
+	tempLink := revealedLink(t, admin, "/admin/users", "temp@example.test", "invitation")
+	var tempRecord entities.User
+	if err := app.MakeOrm().Query().Where("email = ?", "temp@example.test").FirstOrFail(&tempRecord); err != nil {
+		t.Fatal(err)
+	}
+	expect(t, admin.post("/admin/users/"+strconvU(tempRecord.ID)+"/invitation/withdraw", url.Values{"return": {"/admin/users"}}), http.StatusSeeOther, "/admin/users")
+	if n, err := app.MakeOrm().Query().Model(&entities.User{}).Where("email = ?", "temp@example.test").Count(); err != nil || n != 0 {
+		t.Fatalf("withdrawn invitation kept its account: %d, %v", n, err)
+	}
+	if status := redeemStatus(t, app, tempLink, password); status != http.StatusUnprocessableEntity {
+		t.Fatalf("a withdrawn invitation link answered %d", status)
+	}
+	if encoded, _ := json.Marshal(audit.Events(0, "access.link.issued")); strings.Contains(string(encoded), tokenPath(t, clerkLink)) || strings.Contains(string(encoded), tokenPath(t, tempLink)) {
+		t.Fatal("the audit record holds a link")
+	}
+	if revoked := audit.Events(0, "access.link.revoked"); len(revoked) != 1 || revoked[0].SubjectID != strconvU(tempRecord.ID) {
+		t.Fatalf("withdraw audit = %+v", revoked)
 	}
 	listPage := admin.visit("/admin/users?q=clerk&role=" + viewerRole[0])
 	if listPage.Component != "access/admin/Users" {
@@ -592,9 +650,19 @@ func TestWorkspaceAndUserAdministration(t *testing.T) {
 	// Unsafe return paths fall back to the list.
 	expect(t, admin.post("/admin/users", url.Values{"name": {"Twin"}, "email": {"bad"}, "return": {"https://evil.example/admin/users"}}), http.StatusSeeOther, "/admin/users/create")
 
-	// The clerk signs in with the temporary password and must choose their
-	// own before anything else.
-	clerk := chooseOwnPassword(t, app, "clerk@example.test", clerkTemporary, password)
+	// The clerk accepts the invitation, choosing their own password. Then
+	// no invitation row or action is left.
+	clerk := acceptInvitation(t, app, clerkLink, password)
+	for _, p := range func() []any { v, _ := admin.visit("/admin/users").Props["invitations"].([]any); return v }() {
+		if pm, _ := p.(map[string]any); pm["email"] == "clerk@example.test" {
+			t.Fatal("an accepted invitation is still listed")
+		}
+	}
+	if view, _ := admin.visit("/admin/users/" + clerkID).Props["drawer"].(map[string]any); view != nil {
+		if data, _ := view["view"].(map[string]any); data["inviteAction"] != nil || data["withdrawAction"] != nil {
+			t.Fatalf("an accepted account offers invitation actions: %v", data)
+		}
+	}
 
 	// The clerk can read the directory but cannot change anything.
 	response, _ = clerk.get("/admin/users")
@@ -634,8 +702,8 @@ func TestWorkspaceAndUserAdministration(t *testing.T) {
 		t.Fatal("launcher ignored the clerk's grants")
 	}
 
-	// Nobody resets their own password through administration.
-	response, _ = admin.do(http.MethodPost, "/admin/users/"+strconvU(adminID(t, app))+"/password", url.Values{}, "application/json")
+	// Nobody sends themselves a reset link through administration.
+	response, _ = admin.do(http.MethodPost, "/admin/users/"+strconvU(adminID(t, app))+"/reset-link", url.Values{}, "application/json")
 	expect(t, response, http.StatusForbidden, "")
 
 	// Admin edits the clerk: role removed, direct grant added.
@@ -681,29 +749,41 @@ func TestWorkspaceAndUserAdministration(t *testing.T) {
 	response, _ = replay.get("/dashboard")
 	expect(t, response, http.StatusSeeOther, "/login")
 
-	// PWD-01: an administrator's reset gives the clerk a generated temporary
-	// password (a chosen one is ignored), shown once, revokes every session
-	// the clerk holds and holds them on the change page at next sign-in. The
-	// audit record never holds the value.
-	expect(t, admin.post("/admin/users/"+clerkID+"/password", url.Values{"password": {"Operator-chosen-123!"}, "password_confirmation": {"Operator-chosen-123!"}}), http.StatusSeeOther, "/admin/users")
-	resetReveal, _ := admin.visit("/admin/users").Props["oneTimeReveal"].(map[string]any)
-	resetTemporary, _ := resetReveal["value"].(string)
-	if len(resetTemporary) != 16 || resetTemporary == clerkTemporary || resetReveal["email"] != "clerk@example.test" {
-		t.Fatalf("reset reveal = %v", resetReveal)
-	}
-	if again := admin.visit("/admin/users"); again.Props["oneTimeReveal"] != nil {
-		t.Fatal("the reset password was shown twice")
+	// ADR-23 R62.4: an administrator sends the clerk a reset link (a chosen
+	// password is ignored), shown once. The clerk chooses their own
+	// password; every session they hold ends then. The audit record never
+	// holds the link or a password.
+	expect(t, admin.post("/admin/users/"+clerkID+"/reset-link", url.Values{"password": {"Operator-chosen-123!"}, "password_confirmation": {"Operator-chosen-123!"}}), http.StatusSeeOther, "/admin/users")
+	resetLink := revealedLink(t, admin, "/admin/users", "clerk@example.test", "reset")
+	response, _ = clerk.get("/dashboard")
+	expect(t, response, http.StatusOK, "")
+	if status := redeemStatus(t, app, resetLink, "New-clerk-pass-2"); status != http.StatusOK {
+		t.Fatalf("redeeming the reset link = %d", status)
 	}
 	response, _ = clerk.get("/dashboard")
 	expect(t, response, http.StatusSeeOther, "/login")
-	resetAudit := audit.Events(0, "access.user.password_reset")
-	if len(resetAudit) != 1 || resetAudit[0].SubjectID != clerkID || resetAudit[0].Outcome != corecontracts.AuditSuccess {
-		t.Fatalf("reset audit = %+v", resetAudit)
+	if status := redeemStatus(t, app, resetLink, "New-clerk-pass-3"); status == http.StatusOK {
+		t.Fatal("a reset link was redeemed twice")
 	}
-	if encoded, _ := json.Marshal(resetAudit); strings.Contains(string(encoded), resetTemporary) || strings.Contains(string(encoded), "Operator-chosen-123!") {
-		t.Fatal("the audit record holds a password")
+	issued := audit.Events(0, "access.link.issued")
+	resetIssued := false
+	for _, event := range issued {
+		if event.SubjectID == clerkID && event.Metadata["purpose"] == "reset" && event.Metadata["entry"] == "admin" && event.Outcome == corecontracts.AuditSuccess {
+			resetIssued = true
+		}
 	}
-	clerk = chooseOwnPassword(t, app, "clerk@example.test", resetTemporary, "New-clerk-pass-1")
+	if !resetIssued {
+		t.Fatalf("reset link audit = %+v", issued)
+	}
+	if redeemed := audit.Events(0, "access.link.redeemed"); len(redeemed) == 0 {
+		t.Fatal("no redemption was audited")
+	}
+	for _, kind := range []string{"access.link.issued", "access.link.redeemed", "access.link.revoked"} {
+		if encoded, _ := json.Marshal(audit.Events(0, kind)); strings.Contains(string(encoded), tokenPath(t, resetLink)) || strings.Contains(string(encoded), "Operator-chosen-123!") || strings.Contains(string(encoded), "New-clerk-pass-2") {
+			t.Fatalf("the %s audit record holds a link or a password", kind)
+		}
+	}
+	clerk = login(t, app, "clerk@example.test", "New-clerk-pass-2")
 	lastActivePage := admin.visit("/admin/users?sort=last_active")
 	laRows, _ := lastActivePage.Props["rows"].([]any)
 	for _, r := range laRows {
@@ -720,7 +800,7 @@ func TestWorkspaceAndUserAdministration(t *testing.T) {
 	locked := &client{t: t, app: app}
 	locked.get("/login")
 	// SEC-015: refused with the same answer as a wrong password.
-	response, _ = locked.do(http.MethodPost, "/login", url.Values{"email": {"clerk@example.test"}, "password": {"New-clerk-pass-1"}}, "application/json")
+	response, _ = locked.do(http.MethodPost, "/login", url.Values{"email": {"clerk@example.test"}, "password": {"New-clerk-pass-2"}}, "application/json")
 	expect(t, response, http.StatusUnauthorized, "")
 	inactivePage := admin.visit("/admin/users?status=inactive")
 	inactiveRows, _ := inactivePage.Props["rows"].([]any)
@@ -740,7 +820,7 @@ func TestWorkspaceAndUserAdministration(t *testing.T) {
 	}
 	expect(t, admin.post("/admin/users/bulk", url.Values{"action": {"activate"}, "ids[]": {clerkID}, "return": {"/admin/users"}}), http.StatusSeeOther, "/admin/users")
 	expect(t, admin.post("/admin/users/bulk", url.Values{"action": {"role:" + viewerRole[0]}, "ids[]": {clerkID}, "return": {"/admin/users"}}), http.StatusSeeOther, "/admin/users")
-	clerk = login(t, app, "clerk@example.test", "New-clerk-pass-1")
+	clerk = login(t, app, "clerk@example.test", "New-clerk-pass-2")
 	response, _ = clerk.get("/admin/users")
 	expect(t, response, http.StatusOK, "")
 	response, _ = admin.do(http.MethodPost, "/admin/users/bulk", url.Values{"action": {"drop"}, "ids[]": {clerkID}}, "application/json")

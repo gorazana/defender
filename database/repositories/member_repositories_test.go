@@ -84,7 +84,7 @@ func memberTestDB(t *testing.T) (memberTestProvider, context.Context, context.Co
 		`PRAGMA foreign_keys=ON`,
 		`CREATE TABLE member_sso_policy(tenant_id INTEGER PRIMARY KEY,required BOOLEAN NOT NULL DEFAULT false,break_glass_user_id INTEGER NOT NULL DEFAULT 0,revision INTEGER NOT NULL DEFAULT 0)`,
 		`CREATE TABLE member_external_identities(tenant_id INTEGER,provider_id TEXT,subject TEXT,provider_label TEXT,user_id INTEGER,created_at TEXT,PRIMARY KEY(tenant_id,provider_id,subject))`,
-		`CREATE TABLE member_users(tenant_id INTEGER,id INTEGER,name TEXT,email TEXT,password TEXT,created_at TIMESTAMP,created_by INTEGER,updated_at TIMESTAMP,updated_by INTEGER,status TEXT DEFAULT 'active',last_sign_in_at TIMESTAMP,email_verified_at TIMESTAMP,password_changed_at TIMESTAMP,mfa_secret TEXT,mfa_enabled_at TIMESTAMP,mfa_last_step INTEGER DEFAULT 0,password_change_required BOOLEAN DEFAULT 0,avatar_version TEXT DEFAULT '',PRIMARY KEY(tenant_id,id),UNIQUE(tenant_id,email))`,
+		`CREATE TABLE member_users(tenant_id INTEGER,id INTEGER,name TEXT,email TEXT,password TEXT,created_at TIMESTAMP,created_by INTEGER,updated_at TIMESTAMP,updated_by INTEGER,status TEXT DEFAULT 'active',last_sign_in_at TIMESTAMP,email_verified_at TIMESTAMP,password_changed_at TIMESTAMP,mfa_secret TEXT,mfa_enabled_at TIMESTAMP,mfa_last_step INTEGER DEFAULT 0,avatar_version TEXT DEFAULT '',PRIMARY KEY(tenant_id,id),UNIQUE(tenant_id,email))`,
 		`CREATE TABLE member_account_sessions(tenant_id INTEGER,id TEXT,user_id INTEGER,device TEXT,address TEXT,created_at INTEGER,last_seen_at INTEGER,ended_at INTEGER,ended_reason TEXT,PRIMARY KEY(tenant_id,id))`,
 		`CREATE TABLE member_account_avatars(tenant_id INTEGER,user_id INTEGER,version TEXT,media_type TEXT,content_base64 TEXT,PRIMARY KEY(tenant_id,user_id))`,
 		`CREATE TABLE access_person_accounts(tenant_id INTEGER,person_id TEXT,user_id INTEGER,email TEXT,name TEXT,locale TEXT,role_keys TEXT,created_by INTEGER,created_at DATETIME,PRIMARY KEY(tenant_id,person_id))`,
@@ -153,7 +153,7 @@ func TestTenantRepositoriesIsolateIdentitiesAndGrants(t *testing.T) {
 	if allowed, err := gb.Allows(b, bob.ID, "access.users.view"); err != nil || !allowed {
 		t.Fatalf("direct grant: %v %v", allowed, err)
 	}
-	if err = ua.UpdatePassword(a, alice.ID, "new-hash", alice.ID, false); err != nil {
+	if err = ua.UpdatePassword(a, alice.ID, "new-hash", alice.ID); err != nil {
 		t.Fatal(err)
 	}
 	read, err := ua.FindByEmail(a, alice.Email)

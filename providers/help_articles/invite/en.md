@@ -5,18 +5,19 @@ Invite a colleague to choose their own password and give them the access they ne
 ## Steps
 
 1. Open the user list and choose **New user**.
-2. Enter **Full name** and **Email address**, then select **Invite by email**.
+2. Enter **Full name** and **Email address**.
 3. Under **Roles**, choose at least one role you may grant.
 4. Review the account details and choose **Create user**.
 
 ## What happens next
 
-The colleague receives an invitation to choose a password. Creating an invited account does not mean they have accepted the invitation.
+You see a one-time invitation link once. Copy it and give it to your colleague privately; it is also emailed to them when email is delivered. They open it, choose their own password and sign in. The link works once and expires after seven days. Nobody else ever chooses or sees their password.
 
 ## Common problems
 
-- If **Invite by email** is missing or a role is locked, ask an administrator with the required permissions.
+- If a role is locked, ask an administrator with the required permissions.
 - Correct any errors shown beside the fields before submitting again.
-- If the invitation does not arrive, check the address and ask the colleague to check their spam folder. If available on the account, use **Resend invitation**.
+- If the link was lost or has expired, open the pending invitation and choose **New link**: every earlier link stops working. Choose **Withdraw invitation** to delete an invitation that is no longer needed.
+- If someone cannot sign in, choose **Send reset link** on their account. They choose a new password and are signed out everywhere.
 
 [Open the user list](/admin/users)

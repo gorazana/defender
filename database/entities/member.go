@@ -23,14 +23,11 @@ type MemberUser struct {
 	LastSignInAt      *time.Time `gorm:"column:last_sign_in_at"`
 	EmailVerifiedAt   *time.Time `gorm:"column:email_verified_at"`
 	PasswordChangedAt *time.Time `gorm:"column:password_changed_at"`
-	// PasswordChangeRequired holds a generated temporary password's owner
-	// until they choose their own.
-	PasswordChangeRequired bool       `gorm:"column:password_change_required"`
-	MfaEnabledAt           *time.Time `gorm:"column:mfa_enabled_at"`
-	CreatedAt              time.Time  `gorm:"column:created_at;autoCreateTime:false"`
-	CreatedBy              *uint      `gorm:"column:created_by"`
-	UpdatedAt              time.Time  `gorm:"column:updated_at;autoUpdateTime:false"`
-	UpdatedBy              *uint      `gorm:"column:updated_by"`
+	MfaEnabledAt      *time.Time `gorm:"column:mfa_enabled_at"`
+	CreatedAt         time.Time  `gorm:"column:created_at;autoCreateTime:false"`
+	CreatedBy         *uint      `gorm:"column:created_by"`
+	UpdatedAt         time.Time  `gorm:"column:updated_at;autoUpdateTime:false"`
+	UpdatedBy         *uint      `gorm:"column:updated_by"`
 }
 
 type MemberRole struct {

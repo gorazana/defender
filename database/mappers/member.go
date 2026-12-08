@@ -13,24 +13,22 @@ import (
 // MemberUserToDomain maps a tenant account without its grants.
 func MemberUserToDomain(e entities.MemberUser) domain.User {
 	return domain.User{
-		Base:                   coredomain.Base{ID: e.ID, CreatedAt: e.CreatedAt, CreatedBy: e.CreatedBy, UpdatedAt: e.UpdatedAt, UpdatedBy: e.UpdatedBy},
-		Name:                   e.Name,
-		Email:                  e.Email,
-		AvatarVersion:          e.AvatarVersion,
-		PasswordHash:           e.Password,
-		Status:                 status(e.Status),
-		LastSignInAt:           e.LastSignInAt,
-		EmailVerifiedAt:        e.EmailVerifiedAt,
-		PasswordChangedAt:      e.PasswordChangedAt,
-		PasswordChangeRequired: e.PasswordChangeRequired,
-		TwoFactorAt:            e.MfaEnabledAt,
+		Base:              coredomain.Base{ID: e.ID, CreatedAt: e.CreatedAt, CreatedBy: e.CreatedBy, UpdatedAt: e.UpdatedAt, UpdatedBy: e.UpdatedBy},
+		Name:              e.Name,
+		Email:             e.Email,
+		AvatarVersion:     e.AvatarVersion,
+		PasswordHash:      e.Password,
+		Status:            status(e.Status),
+		LastSignInAt:      e.LastSignInAt,
+		EmailVerifiedAt:   e.EmailVerifiedAt,
+		PasswordChangedAt: e.PasswordChangedAt,
+		TwoFactorAt:       e.MfaEnabledAt,
 	}
 }
 
 // MemberUserToEntity maps a new tenant account; an empty status is active.
 func MemberUserToEntity(tenant scope.TenantID, u domain.User, at time.Time) entities.MemberUser {
-	return entities.MemberUser{Owned: coredatabase.Owned{TenantID: tenant}, ID: u.ID, Name: u.Name, Email: u.Email, Password: u.PasswordHash,
-		PasswordChangeRequired: u.PasswordChangeRequired, Status: status(u.Status), CreatedAt: at, CreatedBy: u.CreatedBy, UpdatedAt: at, UpdatedBy: u.UpdatedBy}
+	return entities.MemberUser{Owned: coredatabase.Owned{TenantID: tenant}, ID: u.ID, Name: u.Name, Email: u.Email, Password: u.PasswordHash, Status: status(u.Status), CreatedAt: at, CreatedBy: u.CreatedBy, UpdatedAt: at, UpdatedBy: u.UpdatedBy}
 }
 
 func MemberRoleToDomain(e entities.MemberRole) domain.Role {

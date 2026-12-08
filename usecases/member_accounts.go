@@ -30,18 +30,16 @@ type MemberAccounts struct {
 	Roles       contracts.RoleRepository
 	Records     contracts.PersonAccounts
 	Invitations interface {
-		Invite(context.Context, *domain.User, Compose) error
+		IssueInvite(context.Context, *domain.User, Delivery) (Link, error)
 	}
-	// Compose renders the invitation email in the context's language.
-	Compose func(ctx context.Context) Compose
 	// Allows checks a permission of an account (the core PermissionChecker).
 	Allows func(ctx context.Context, userID uint, permission string) (bool, error)
 	// Links is nil when no module links accounts to people.
 	Links contracts.AccountPersonLinks
 	// Audit records an Access event; nil records nothing.
 	Audit func(ctx context.Context, event corecontracts.AuditEvent)
-	// Ready reports whether invitation emails can be delivered (a mailer
-	// with configured delivery); nil means yes.
+	// Ready reports whether invitation emails can be delivered
+	// (security.MailReady); nil means yes.
 	Ready func(ctx context.Context) bool
 	// Locales lists the configured locales; nil, or an empty list, accepts any.
 	Locales func(ctx context.Context) []string
@@ -154,7 +152,7 @@ func (m *MemberAccounts) InviteMember(ctx context.Context, in contracts.MemberIn
 	if err != nil {
 		return none, err
 	}
-	user, _, err := m.Manage.Create(ctx, in.Actor, UserInput{Name: req.name, Email: req.email, Invite: true, RoleIDs: roleIDs})
+	user, err := m.Manage.Create(ctx, in.Actor, UserInput{Name: req.name, Email: req.email, RoleIDs: roleIDs})
 	switch {
 	case errors.Is(err, ErrPrivilegeEscalation):
 		return none, contracts.ErrMemberInviteForbidden
@@ -198,7 +196,8 @@ func (m *MemberAccounts) InviteMember(ctx context.Context, in contracts.MemberIn
 		mailScope.Locale = req.locale
 		mailCtx = scope.With(ctx, mailScope)
 	}
-	if err := m.Invitations.Invite(mailCtx, user, m.Compose(mailCtx)); err != nil {
+	// Mail only: the link reaches the person by email, never the caller.
+	if _, err := m.Invitations.IssueInvite(mailCtx, user, MailOnly); err != nil {
 		return result, nil
 	}
 	result.Sent = true

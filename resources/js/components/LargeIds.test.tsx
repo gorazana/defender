@@ -100,7 +100,7 @@ describe('large tenant IDs', () => {
         ],
         action: '/admin/users',
         returnUrl: '/admin/users',
-        canInvite: false,
+        mailReady: false,
       },
     }
     render(

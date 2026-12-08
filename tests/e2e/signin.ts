@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test'
-import { expect, expectNoOverflow, csrfToken, fetchIn, afterSignIn, LANDLORD_URL, OWNER, TENANT_URL, type Realm } from '@tests/e2e/fixtures'
+import { expect, expectNoOverflow, afterSignIn, LANDLORD_URL, OWNER, TENANT_URL, type Realm } from '@tests/e2e/fixtures'
 import { LANDLORD, PASSWORD } from './identities'
 
 // Defender's sign-in and password helpers, moved from core's browser
@@ -12,10 +12,18 @@ export { LANDLORD, PASSWORD }
 // assertion default.
 const SIGN_IN_TIMEOUT = 30_000
 
-/** Signs realm's fixture account in through the real form and lands on the dashboard. */
-export async function signIn(page: Page, realm: Realm) {
-  const origin = realm === 'tenant' ? TENANT_URL : LANDLORD_URL
-  const who = realm === 'tenant' ? OWNER : LANDLORD
+/** Who signs in on which host: the setup decides (ADR-23 R63.1). */
+export type SignInAs = { origin: string; who: { email: string } }
+
+/**
+ * Signs an account in through the real form and lands on the dashboard. By
+ * default the realm's fixture account (LANDLORD on LANDLORD_URL, OWNER on
+ * TENANT_URL); `as` names another account or host, as sessions.setup.ts does
+ * for Defender alone, where OWNER signs in on both hosts.
+ */
+export async function signIn(page: Page, realm: Realm, as?: SignInAs) {
+  const origin = as?.origin ?? (realm === 'tenant' ? TENANT_URL : LANDLORD_URL)
+  const who = as?.who ?? (realm === 'tenant' ? OWNER : LANDLORD)
   await page.goto(`${origin}/login`)
   await expectNoOverflow(page, `${realm} /login`)
   await page.getByLabel('Email address', { exact: true }).fill(who.email)
@@ -32,49 +40,27 @@ export async function signIn(page: Page, realm: Realm) {
   await afterSignIn(page)
 }
 
-/** PWD-01: the temporary password a JSON owner/user creation or reset returned. */
-export function temporaryPassword(body: string): string {
-  const value = (JSON.parse(body) as { temporary_password?: string }).temporary_password ?? ''
-  expect(value, 'a generated temporary password').toMatch(/^\S{16}$/)
-  return value
+/** The one-time link a JSON user creation, new link or reset link returned (ADR-23 R62.1). */
+export function issuedLink(body: string): string {
+  const url = (JSON.parse(body) as { link?: { url?: string } }).link?.url ?? ''
+  expect(url, 'a one-time account link').toMatch(/\/(invitation|reset-password)\/[A-Za-z0-9_-]+$/)
+  return url
 }
 
-/** PWD-01: the one-time password shown on the page after a browser create or reset. */
-export async function revealedPassword(page: Page): Promise<string> {
-  const reveal = page.getByRole('region', { name: 'Temporary password — shown once' })
+/** The one-time link shown on the users page after a browser create, new link or reset link. */
+export async function revealedLink(page: Page): Promise<string> {
+  const reveal = page.getByRole('region', { name: /link — shown once$/ })
   await expect(reveal).toBeVisible()
   const value = (await reveal.locator('[data-one-time-secret]').textContent())?.trim() ?? ''
-  expect(value, 'a generated temporary password').toMatch(/^\S{16}$/)
+  expect(value, 'a one-time account link').toMatch(/\/(invitation|reset-password)\/[A-Za-z0-9_-]+$/)
   return value
 }
 
-/**
- * PWD-01: signs in through the real form with a temporary password and
- * replaces it on the forced "Choose a new password" page, landing on the
- * workspace. `origin` is the realm's host (a tenant host for tenant accounts).
- */
-export async function signInWithTemporary(page: Page, origin: string, email: string, temporary: string, chosen = PASSWORD) {
-  await page.goto(`${origin}/login`)
-  await page.getByLabel('Email address', { exact: true }).fill(email)
-  await page.getByLabel('Password', { exact: true }).fill(temporary)
-  await page.getByRole('button', { name: 'Sign in', exact: true }).click()
-  await page.waitForURL(`${origin}/password/change`, { timeout: SIGN_IN_TIMEOUT })
-  await expect(page.getByRole('heading', { name: 'Choose a new password', exact: true })).toBeVisible()
-  await expectNoOverflow(page, `${origin}/password/change`)
-  await page.getByLabel('New password', { exact: true }).fill(chosen)
+/** Redeems an invitation or reset link in page, choosing `chosen` as the person's own password. */
+export async function redeemLink(page: Page, url: string, chosen = PASSWORD) {
+  await page.goto(url)
+  await page.getByLabel(/^(New password|Password)$/).first().fill(chosen)
   await page.getByLabel('Confirm password', { exact: true }).fill(chosen)
-  await page.getByRole('button', { name: 'Save new password', exact: true }).click()
-  await page.waitForURL((url) => url.pathname !== '/password/change', { timeout: SIGN_IN_TIMEOUT })
-  await expect(page.locator('main').first()).toBeVisible()
-}
-
-/** PWD-01: the same forced change through the JSON session API (no page). */
-export async function chooseOwnPasswordJSON(page: Page, chosen = PASSWORD) {
-  const token = await csrfToken(page)
-  const changed = await fetchIn(page, '/password/change', {
-    method: 'POST',
-    headers: { Accept: 'application/json', 'X-CSRF-TOKEN': token, 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({ password: chosen, password_confirmation: chosen }).toString(),
-  })
-  expect(changed.status, `forced password change: ${changed.body.slice(0, 300)}`).toBe(200)
+  await page.getByRole('button', { name: /^(Create my account|Save new password)$/ }).click()
+  await page.waitForURL((u) => u.pathname === '/login' || u.pathname === '/dashboard', { timeout: SIGN_IN_TIMEOUT })
 }

@@ -23,7 +23,6 @@ func isoTime(at *time.Time) string {
 	return at.UTC().Format(time.RFC3339)
 }
 
-func resetMail(ctx contractshttp.Context) usecases.Compose  { return security.ResetMail(ctx) }
 func verifyMail(ctx contractshttp.Context) usecases.Compose { return security.VerifyMail(ctx) }
 func existingMail(ctx contractshttp.Context) usecases.Compose {
 	return security.ExistingMail(ctx)
@@ -43,7 +42,7 @@ func (c *Controller) ForgotPassword(ctx contractshttp.Context) contractshttp.Res
 		}
 		return corehttp.ErrorResponse(ctx, err, corehttp.ResponseOptions{Redirect: "/forgot-password", Namespace: "auth"})
 	}
-	if err := c.recovery.RequestReset(ctx, input.Email, resetMail(ctx)); err != nil {
+	if err := c.recovery.RequestReset(ctx, input.Email); err != nil {
 		return corehttp.ErrorResponse(ctx, err, corehttp.ResponseOptions{Redirect: "/forgot-password", Namespace: "auth"})
 	}
 	record(ctx, "account.password_reset_requested", corecontracts.AuditSuccess, "account", 0, "", nil, nil)

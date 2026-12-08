@@ -73,8 +73,14 @@ func (f *identityFixture) SignIn(t *testing.T, tenant scope.TenantID) coresecuri
 // of tenant's realm.
 func signedIn(t *testing.T, s *storetest.Store, tenant scope.TenantID, id uint) request {
 	t.Helper()
+	return signedInWith(t, s, tenant, id, "hash")
+}
+
+// signedInWith is signedIn for an account whose password hash is hash.
+func signedInWith(t *testing.T, s *storetest.Store, tenant scope.TenantID, id uint, hash string) request {
+	t.Helper()
 	guard := guardOf(scope.WithTenant(context.Background(), tenant))
-	stamp, err := credentialStamp(guard, id, "hash")
+	stamp, err := credentialStamp(guard, id, hash)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,9 +165,21 @@ func TestPermissionsContract(t *testing.T) {
 	})
 }
 
-type catalogueFixture struct{ store *storetest.Store }
+type catalogueFixture struct {
+	store    *storetest.Store
+	declared map[string]bool
+}
 
-func (f *catalogueFixture) Catalogue() coresecurity.Catalogue { return repositories.Catalogue{} }
+func (f *catalogueFixture) Catalogue() coresecurity.Catalogue {
+	return repositories.Catalogue{Declared: func(context.Context) (map[string]bool, error) { return f.declared, nil }}
+}
+
+// Declare makes names declared by an installed module (ADR-23 R63.2).
+func (f *catalogueFixture) Declare(_ *testing.T, names ...string) {
+	for _, name := range names {
+		f.declared[name] = true
+	}
+}
 
 func (f *catalogueFixture) Grant(t *testing.T, tenant scope.TenantID, permission string) {
 	permissions, where := realmTable(tenant, "permissions")
@@ -218,7 +236,7 @@ func (f *catalogueFixture) Writes(*testing.T) int { return f.store.Writes() }
 
 func TestCatalogueContract(t *testing.T) {
 	contracttest.Catalogue(t, func(t *testing.T) contracttest.CatalogueFixture {
-		return &catalogueFixture{store: storetest.Open(t, nil)}
+		return &catalogueFixture{store: storetest.Open(t, nil), declared: map[string]bool{}}
 	})
 }
 
@@ -229,7 +247,7 @@ func (hasher) Make(value string) (string, error) { return "hashed:" + value, nil
 func (hasher) Check(value, hash string) bool     { return hash == "hashed:"+value }
 func (hasher) NeedsRehash(string) bool           { return false }
 
-// mailbox keeps the invitation emails (address and body).
+// mailbox keeps the link emails (address and body).
 type mailbox struct {
 	mu   sync.Mutex
 	sent []sentMail
@@ -244,80 +262,99 @@ func (m *mailbox) Send(_ context.Context, to, _, body string) error {
 	return nil
 }
 
-// link waits for the latest invitation mailed to email and returns its token.
-func (m *mailbox) link(t *testing.T, email string) string {
-	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		m.mu.Lock()
-		for i := len(m.sent) - 1; i >= 0; i-- {
-			if m.sent[i].to == email {
-				body := m.sent[i].body
-				m.mu.Unlock()
-				_, token, ok := strings.Cut(body, "/invitation/")
-				if !ok || token == "" {
-					t.Fatalf("invitation mail without a link: %q", body)
-				}
-				return strings.TrimSpace(token)
-			}
-		}
-		m.mu.Unlock()
-		time.Sleep(10 * time.Millisecond)
+func (m *mailbox) bodies() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out strings.Builder
+	for _, mail := range m.sent {
+		out.WriteString(mail.body + "\n")
 	}
-	t.Fatalf("no invitation mailed to %s", email)
-	return ""
+	return out.String()
 }
 
 type accountsFixture struct {
-	store   *storetest.Store
-	invites bool
-	mail    *mailbox
+	store *storetest.Store
+	mail  *mailbox
+	// mailing is MailReady: it decides only whether links are mailed.
+	mailing bool
 }
 
 func (f *accountsFixture) Accounts() coresecurity.Accounts {
 	return Accounts{Passwords: hasher{}, Mail: f.mail,
-		Ready: func(context.Context) bool { return f.invites },
-		Compose: func(context.Context) (usecases.Compose, error) {
-			return func(token string) (string, string) { return "Invitation", "/invitation/" + token }, nil
+		Ready: func(context.Context) bool { return f.mailing },
+		Base: func(ctx context.Context, purpose string) (string, error) {
+			path := "/reset-password/"
+			if purpose == contracts.TokenInvite {
+				path = "/invitation/"
+			}
+			return "https://realm-" + strconv.FormatUint(uint64(scope.From(ctx).Tenant), 10) + ".example.test" + path, nil
 		}}
 }
 
 // Permissions is Defender's port unchanged: an invited account holds
-// nothing until Accept (ADR-23 R59.7.1).
+// nothing until it accepts (ADR-23 R59.7.1).
 func (f *accountsFixture) Permissions() coresecurity.Permissions { return Permissions{} }
 
 func (f *accountsFixture) Catalogue() coresecurity.Catalogue { return repositories.Catalogue{} }
-func (f *accountsFixture) Invites() bool                     { return f.invites }
 
-// Accept drives Defender's own accept use case with the token from the
-// captured invitation mail; it never sets the status column directly.
-func (f *accountsFixture) Accept(t *testing.T, tenant scope.TenantID, id scope.ActorID) {
+// Defender can always hold invited accounts: MailReady never makes an
+// invitation unsupported (ADR-23 R62.2).
+func (f *accountsFixture) Invites() bool { return true }
+
+// recovery is Defender's own accept and reset use case on tenant's tables.
+func (f *accountsFixture) recovery(t *testing.T, ctx context.Context) *usecases.Recovery {
 	t.Helper()
-	ctx := scope.WithTenant(context.Background(), tenant)
-	found, err := f.Accounts().Find(ctx, id)
-	if err != nil || found[id].Email == "" {
-		t.Fatalf("invited account %d: %+v, %v", id, found, err)
-	}
-	token := f.mail.link(t, found[id].Email)
 	var users contracts.UserRepository = repositories.NewUsers()
-	if tenant != 0 {
+	if scope.From(ctx).Tenant != 0 {
 		member, _, _, _, err := repositories.NewMemberRepositories(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
 		users = member
 	}
-	recovery := &usecases.Recovery{Users: users, Passwords: hasher{}, Tokens: repositories.AccountStore{}, Mail: f.mail}
-	if _, err := recovery.Accept(ctx, token, "correct horse battery staple"); err != nil {
-		t.Fatalf("accept %d: %v", id, err)
+	return &usecases.Recovery{Users: users, Passwords: hasher{}, Tokens: repositories.AccountStore{}, Mail: f.mail}
+}
+
+// Redeem drives Defender's own accept (/invitation/{token}) or reset
+// (/reset-password/{token}) use case with the link's secret, in tenant's
+// realm; it never sets the status column directly.
+func (f *accountsFixture) Redeem(t *testing.T, tenant scope.TenantID, link coresecurity.Link, password string) error {
+	t.Helper()
+	ctx := scope.WithTenant(context.Background(), tenant)
+	token := link.URL[strings.LastIndex(link.URL, "/")+1:]
+	recovery := f.recovery(t, ctx)
+	var err error
+	if link.Purpose == coresecurity.LinkInvitation {
+		_, err = recovery.Accept(ctx, token, password)
+	} else {
+		_, err = recovery.Reset(ctx, token, password)
+	}
+	return err
+}
+
+// Session opens a guard session for the active account id of tenant's
+// realm, stamped with its current password hash, and checks it with
+// Defender's Identity.
+func (f *accountsFixture) Session(t *testing.T, tenant scope.TenantID, id scope.ActorID) func() error {
+	t.Helper()
+	users, where := realmTable(tenant, "users")
+	var hash string
+	if err := f.store.DB.Raw(`SELECT password FROM `+users+` WHERE `+where+` AND id = ?`, uint(id)).Scan(&hash).Error; err != nil || hash == "" {
+		t.Fatalf("account %d: %q, %v", id, hash, err)
+	}
+	req := signedInWith(t, f.store, tenant, uint(id), hash)
+	ctx := scope.WithTenant(context.Background(), tenant)
+	return func() error {
+		_, err := Identity{}.Authenticate(ctx, req)
+		return err
 	}
 }
 
 func TestAccountsContract(t *testing.T) {
-	for _, invites := range []bool{true, false} {
-		t.Run("invites="+strconv.FormatBool(invites), func(t *testing.T) {
+	for _, mailing := range []bool{true, false} {
+		t.Run("mail_ready="+strconv.FormatBool(mailing), func(t *testing.T) {
 			contracttest.Accounts(t, func(t *testing.T) contracttest.AccountsFixture {
-				return &accountsFixture{store: storetest.Open(t, nil), invites: invites, mail: &mailbox{}}
+				return &accountsFixture{store: storetest.Open(t, nil), mail: &mailbox{}, mailing: mailing}
 			})
 		})
 	}

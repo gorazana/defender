@@ -39,11 +39,8 @@ func Compose(ctx context.Context, subject, body, path string) func(token string)
 	}
 }
 
-// ResetMail, VerifyMail, ExistingMail and InviteMail are the account emails.
-func ResetMail(ctx context.Context) func(string) (string, string) {
-	return Compose(ctx, "access.mail_reset_subject", "access.mail_reset_body", "/reset-password/")
-}
-
+// VerifyMail and ExistingMail are the account emails without a one-time
+// account link; invitation and reset links are mailed by Links.Mail.
 func VerifyMail(ctx context.Context) func(string) (string, string) {
 	return Compose(ctx, "access.mail_verify_subject", "access.mail_verify_body", "/verify-email/")
 }
@@ -51,8 +48,4 @@ func VerifyMail(ctx context.Context) func(string) (string, string) {
 // ExistingMail tells an address owner that someone tried to register it.
 func ExistingMail(ctx context.Context) func(string) (string, string) {
 	return Compose(ctx, "access.mail_exists_subject", "access.mail_exists_body", "/forgot-password")
-}
-
-func InviteMail(ctx context.Context) func(string) (string, string) {
-	return Compose(ctx, "access.mail_invite_subject", "access.mail_invite_body", "/invitation/")
 }

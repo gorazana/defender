@@ -227,20 +227,23 @@ func (p Permissions) Where(ctx context.Context, permission string) ([]string, bo
 }
 
 // Accounts is Defender's security.accounts: the credential-free accounts of
-// the realm in scope, and invitations by email. No password crosses the
-// port: an invited account gets an unusable password and Defender's own
-// invitation email; its owner chooses a password on the accept page.
+// the realm in scope, their invitations and their one-time links (ADR-23
+// R62). No password crosses the port: an invited account gets an unusable
+// password, and its owner chooses one through an invitation link; a reset
+// link lets the owner of an active account choose a new one. Links are
+// stored as hashes only, so a link is returned once, by the call that
+// issued it.
 type Accounts struct {
 	Passwords contracts.PasswordHasher
 	// Mail sends account email (AccountMail when nil).
 	Mail contracts.AccountMail
-	// Ready reports whether invitations can be sent in the realm of ctx
-	// (InvitationsReady when nil). Without it every Invite is Unsupported.
+	// Ready reports whether links are also mailed in the realm of ctx
+	// (MailReady when nil). It never makes Invite unsupported.
 	Ready func(ctx context.Context) bool
-	// Compose renders the invitation email of the realm in ctx
-	// (inviteCompose when nil).
-	Compose func(ctx context.Context) (usecases.Compose, error)
-	// Sent observes each background invitation send (tests).
+	// Base resolves the absolute link prefix of a purpose's page in the
+	// realm of ctx (Links.Base when nil).
+	Base func(ctx context.Context, purpose string) (string, error)
+	// Sent observes each background link send (tests).
 	Sent func(error)
 }
 
@@ -261,8 +264,12 @@ func (a Accounts) Find(ctx context.Context, ids ...scope.ActorID) (map[scope.Act
 	if err != nil {
 		return nil, err
 	}
+	owners, err := repositories.OwnerStanding(ctx, wanted)
+	if err != nil {
+		return nil, err
+	}
 	for _, user := range users {
-		out[scope.ActorID(user.ID)] = account(user)
+		out[scope.ActorID(user.ID)] = account(user, owners[user.ID])
 	}
 	return out, nil
 }
@@ -272,11 +279,15 @@ func (a Accounts) ByEmail(ctx context.Context, email string) (coresecurity.Accou
 	if err != nil || !found {
 		return coresecurity.Account{}, false, err
 	}
-	return account(user), true, nil
+	owners, err := repositories.OwnerStanding(ctx, []uint{user.ID})
+	if err != nil {
+		return coresecurity.Account{}, false, err
+	}
+	return account(user, owners[user.ID]), true, nil
 }
 
-func account(user domain.User) coresecurity.Account {
-	return coresecurity.Account{ID: scope.ActorID(user.ID), Name: user.Name, Email: user.Email, Active: user.Active()}
+func account(user domain.User, owner bool) coresecurity.Account {
+	return coresecurity.Account{ID: scope.ActorID(user.ID), Name: user.Name, Email: user.Email, Active: user.Active(), Owner: owner}
 }
 
 func invalid(field string) error {
@@ -284,72 +295,195 @@ func invalid(field string) error {
 		With(errs.Field{Path: field, Code: "access.invitation.invalid_" + field})
 }
 
-// Invite creates an invited account in the realm in scope and sends it the
-// invitation email (ADR-23 R43, R59.2). It answers errs.Unsupported to every
-// invitation, before validating it, when invitations cannot be sent here.
-func (a Accounts) Invite(ctx context.Context, inv coresecurity.Invitation) (scope.ActorID, error) {
-	ready := a.Ready
-	if ready == nil {
-		ready = InvitationsReady
-	}
-	if !ready(ctx) {
-		return 0, errs.New(errs.Unsupported, "access.invitation.unsupported", "access.access_unsupported")
-	}
-	name := coredomain.CleanName(inv.Name)
-	email := strings.ToLower(strings.TrimSpace(inv.Email))
-	switch {
-	case name == "" || utf8.RuneCountInString(name) > 200:
-		return 0, invalid("name")
-	case !validEmail(email):
-		return 0, invalid("email")
-	case inv.Owner && scope.From(ctx).Tenant == 0:
-		return 0, invalid("owner")
-	case inv.Owner && len(inv.Grant) > 0:
-		return 0, invalid("grant")
-	}
-	secret, err := usecases.RandomSecret()
-	if err != nil {
-		return 0, err
-	}
-	hash, err := a.Passwords.Make(secret)
-	if err != nil {
-		return 0, err
-	}
-	user := domain.User{Name: name, Email: email, PasswordHash: hash, Status: domain.StatusInvited}
-	switch err := repositories.CreateInvited(ctx, &user, inv.Grant, inv.Owner); {
-	case errors.Is(err, repositories.ErrEmailTaken):
-		return 0, errs.New(errs.Conflict, "access.invitation.email_taken", "access.access_conflict").
-			With(errs.Field{Path: "email", Code: "access.invitation.email_taken"})
-	case errors.Is(err, repositories.ErrGrantOutsideCatalogue):
-		return 0, invalid("grant")
-	case err != nil:
-		return 0, err
-	}
-	render := a.Compose
-	if render == nil {
-		render = inviteCompose
-	}
-	compose, err := render(ctx)
-	if err != nil {
-		return scope.ActorID(user.ID), err
-	}
+// recovery is the link use case on the realm in ctx's own tables.
+func (a Accounts) recovery(ctx context.Context) (*usecases.Recovery, contracts.UserDirectory, error) {
 	mailer := a.Mail
 	if mailer == nil {
 		mailer = AccountMail{}
 	}
-	var users contracts.UserRepository = repositories.NewUsers()
+	var users interface {
+		contracts.UserRepository
+		contracts.UserDirectory
+	} = repositories.NewUsers()
 	if scope.From(ctx).Tenant != 0 {
 		member, _, _, _, err := repositories.NewMemberRepositories(ctx)
 		if err != nil {
-			return scope.ActorID(user.ID), err
+			return nil, nil, err
 		}
 		users = member
 	}
-	links := &usecases.Recovery{Users: users, Passwords: a.Passwords, Tokens: repositories.AccountStore{}, Mail: mailer, Detach: DetachAccountSend, Sent: a.Sent}
-	if err := links.Invite(ctx, &user, compose); err != nil {
-		return scope.ActorID(user.ID), err
+	links := Links{Mailing: a.Ready, Resolve: a.Base}
+	return &usecases.Recovery{Users: users, Passwords: a.Passwords, Tokens: repositories.AccountStore{}, Mail: mailer,
+		Detach: DetachAccountSend, Sent: a.Sent, Links: links, Audit: AuditLink}, users, nil
+}
+
+// peopleOnly: a link is returned only to a person (User or Support), never
+// to a bearer API credential (ADR-23 R62.1).
+func peopleOnly(ctx context.Context) bool {
+	kind := scope.From(ctx).Actor.Kind
+	return kind != scope.Service
+}
+
+// Invite creates an invited account in the realm in scope and issues its
+// first invitation link (ADR-23 R43, R59.2, R62.2). The link's address is
+// resolved before anything is written; it is mailed when MailReady. A
+// Service actor's invitation is created and mailed, but its result carries
+// no link.
+func (a Accounts) Invite(ctx context.Context, inv coresecurity.Invitation) (coresecurity.Link, error) {
+	name := coredomain.CleanName(inv.Name)
+	email := strings.ToLower(strings.TrimSpace(inv.Email))
+	switch {
+	case name == "" || utf8.RuneCountInString(name) > 200:
+		return coresecurity.Link{}, invalid("name")
+	case !validEmail(email):
+		return coresecurity.Link{}, invalid("email")
+	case inv.Owner && scope.From(ctx).Tenant == 0:
+		return coresecurity.Link{}, invalid("owner")
+	case inv.Owner && len(inv.Grant) > 0:
+		return coresecurity.Link{}, invalid("grant")
 	}
-	return scope.ActorID(user.ID), nil
+	recovery, _, err := a.recovery(ctx)
+	if err != nil {
+		return coresecurity.Link{}, err
+	}
+	if _, err := recovery.Links.Base(ctx, contracts.TokenInvite); err != nil {
+		return coresecurity.Link{}, err
+	}
+	secret, err := usecases.RandomSecret()
+	if err != nil {
+		return coresecurity.Link{}, err
+	}
+	hash, err := a.Passwords.Make(secret)
+	if err != nil {
+		return coresecurity.Link{}, err
+	}
+	user := domain.User{Name: name, Email: email, PasswordHash: hash, Status: domain.StatusInvited}
+	switch err := repositories.CreateInvited(ctx, &user, inv.Grant, inv.Owner); {
+	case errors.Is(err, repositories.ErrEmailTaken):
+		return coresecurity.Link{}, errs.New(errs.Conflict, "access.invitation.email_taken", "access.access_conflict").
+			With(errs.Field{Path: "email", Code: "access.invitation.email_taken"})
+	case errors.Is(err, repositories.ErrGrantOutsideCatalogue):
+		return coresecurity.Link{}, invalid("grant")
+	case err != nil:
+		return coresecurity.Link{}, err
+	}
+	link, err := recovery.IssueInvite(ctx, &user, usecases.ShowAndMail)
+	if err != nil {
+		return coresecurity.Link{Account: scope.ActorID(user.ID), Purpose: coresecurity.LinkInvitation}, linkError(err)
+	}
+	return portLink(ctx, link), nil
+}
+
+// Pending lists the realm's pending links of purpose, oldest first, without
+// their secrets (at most usecases.PendingLinkLimit).
+func (a Accounts) Pending(ctx context.Context, purpose coresecurity.LinkPurpose) ([]coresecurity.PendingLink, error) {
+	token, err := tokenPurpose(purpose)
+	if err != nil {
+		return nil, err
+	}
+	recovery, _, err := a.recovery(ctx)
+	if err != nil {
+		return nil, err
+	}
+	pending, err := recovery.Pending(ctx, token, repositories.AccountsByID)
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]uint, 0, len(pending))
+	for _, p := range pending {
+		ids = append(ids, p.User.ID)
+	}
+	owners, err := repositories.OwnerStanding(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]coresecurity.PendingLink, 0, len(pending))
+	for _, p := range pending {
+		out = append(out, coresecurity.PendingLink{Account: scope.ActorID(p.User.ID), Name: p.User.Name, Email: p.User.Email,
+			Owner: owners[p.User.ID], Purpose: purpose, IssuedAt: p.IssuedAt, Expires: p.Expires})
+	}
+	return out, nil
+}
+
+// Link issues or revokes one account's link of one purpose (ADR-23 R62.2).
+// It does not authorise: the caller checked authz.
+func (a Accounts) Link(ctx context.Context, req coresecurity.LinkRequest) (coresecurity.Link, error) {
+	token, err := tokenPurpose(req.Purpose)
+	if err != nil {
+		return coresecurity.Link{}, err
+	}
+	if !req.Revoke && !peopleOnly(ctx) {
+		return coresecurity.Link{}, errs.New(errs.Forbidden, "access.link.people_only", "access.access_forbidden")
+	}
+	recovery, users, err := a.recovery(ctx)
+	if err != nil {
+		return coresecurity.Link{}, err
+	}
+	user, err := recovery.Users.FindByID(ctx, uint(req.Account))
+	if errors.Is(err, contracts.ErrUserNotFound) {
+		return coresecurity.Link{}, errs.New(errs.NotFound, "access.link.not_found", "access.access_not_found")
+	}
+	if err != nil {
+		return coresecurity.Link{}, err
+	}
+	if req.Revoke {
+		if _, err := recovery.RevokeLinks(ctx, user, token, users.Delete); err != nil {
+			return coresecurity.Link{}, err
+		}
+		return coresecurity.Link{Account: req.Account, Purpose: req.Purpose}, nil
+	}
+	var link usecases.Link
+	if token == contracts.TokenInvite {
+		link, err = recovery.IssueInvite(ctx, user, usecases.ShowAndMail)
+	} else {
+		link, err = recovery.IssueReset(ctx, user, usecases.ShowAndMail)
+	}
+	if err != nil {
+		return coresecurity.Link{}, linkError(err)
+	}
+	return portLink(ctx, link), nil
+}
+
+func tokenPurpose(purpose coresecurity.LinkPurpose) (string, error) {
+	switch purpose {
+	case coresecurity.LinkInvitation:
+		return contracts.TokenInvite, nil
+	case coresecurity.LinkReset:
+		return contracts.TokenReset, nil
+	}
+	return "", errs.New(errs.Invalid, "access.link.invalid_purpose", "access.access_invalid").
+		With(errs.Field{Path: "purpose", Code: "access.link.invalid_purpose"})
+}
+
+// LinkPurpose names a token purpose as the port does.
+func LinkPurpose(token string) coresecurity.LinkPurpose {
+	if token == contracts.TokenInvite {
+		return coresecurity.LinkInvitation
+	}
+	return coresecurity.LinkReset
+}
+
+// portLink is link for the port's caller: a Service actor never receives
+// the URL (ADR-23 R62.1).
+func portLink(ctx context.Context, link usecases.Link) coresecurity.Link {
+	out := coresecurity.Link{Account: scope.ActorID(link.UserID), Purpose: LinkPurpose(link.Purpose), URL: link.URL, Expires: link.Expires, Mailed: link.Mailed}
+	if !peopleOnly(ctx) {
+		out.URL = ""
+	}
+	return out
+}
+
+// linkError classifies the link use case's refusals (ADR-23 R62.2).
+func linkError(err error) error {
+	switch {
+	case errors.Is(err, usecases.ErrNotInvited), errors.Is(err, usecases.ErrNotActive):
+		return errs.New(errs.Conflict, "access.link.wrong_state", "access.access_conflict")
+	case errors.Is(err, usecases.ErrTooManyRequests):
+		return errs.New(errs.RateLimited, "access.link.rate_limited", "access.too_many_attempts")
+	case errors.Is(err, usecases.ErrSelfLink):
+		return errs.New(errs.Forbidden, "access.link.self", "access.access_forbidden")
+	}
+	return err
 }
 
 func validEmail(email string) bool {
@@ -357,11 +491,12 @@ func validEmail(email string) bool {
 	return err == nil && parsed.Address == email && len(email) <= 254
 }
 
-// InvitationsReady decides, for the whole realm, whether invitations are
-// possible (ADR-23 R59.7.5). It is the only predicate for Accounts.Invite,
-// the users page's "Invite by email" and member invitations:
+// MailReady decides, for the whole realm, whether account links are also
+// mailed (ADR-23 R59.7.5, renamed by R62.2). It decides only Link.Mailed:
+// an invitation or reset link is issued either way and shown once to the
+// administrator who asked.
 //
-//	mailer at notify.mailer                        app.env         invitations
+//	mailer at notify.mailer                        app.env         mailed
 //	none                                           any             no
 //	MailDeliveryStatus, DeliveryConfigured true    any             yes
 //	MailLog (and not configured as above)          not production  yes
@@ -369,16 +504,17 @@ func validEmail(email string) bool {
 //	anything else (or a DeliveryConfigured error)  any             no
 //
 // Production is app.env trimmed equal to "production" ignoring case; an
-// absent or empty app.env counts as production (Goravel's default).
-func InvitationsReady(ctx context.Context) bool {
+// absent or empty app.env counts as production (Goravel's default). No link
+// is ever written to a mail log in production.
+func MailReady(ctx context.Context) bool {
 	mailer, err := facades.Resolve[corecontracts.Mailer](corecontracts.MailerBinding)
 	if err != nil || mailer == nil {
 		return false
 	}
-	return invitationsReady(ctx, mailer, facades.Config().GetString("app.env"))
+	return mailReady(ctx, mailer, facades.Config().GetString("app.env"))
 }
 
-func invitationsReady(ctx context.Context, mailer corecontracts.Mailer, env string) bool {
+func mailReady(ctx context.Context, mailer corecontracts.Mailer, env string) bool {
 	if mailer == nil {
 		return false
 	}
@@ -397,37 +533,6 @@ func invitationsReady(ctx context.Context, mailer corecontracts.Mailer, env stri
 func production(env string) bool {
 	env = strings.TrimSpace(env)
 	return env == "" || strings.EqualFold(env, "production")
-}
-
-// tenantURLsBinding resolves Tenancy's optional tenancy.urls capability.
-const tenantURLsBinding = "tenancy.urls"
-
-// tenantURLs is the part of tenancy.urls Defender uses (the consumer owns
-// the interface): an absolute URL on the primary domain of the tenant in
-// ctx's scope.
-type tenantURLs interface {
-	URL(ctx context.Context, path string) (string, error)
-}
-
-// inviteCompose renders the invitation email; in a tenant the link is the
-// tenant's own address when Tenancy offers one (tenancy.urls), so an owner
-// invited from the installation host accepts on the tenant host.
-func inviteCompose(ctx context.Context) (usecases.Compose, error) {
-	if scope.From(ctx).Tenant == 0 {
-		return InviteMail(ctx), nil
-	}
-	urls, err := facades.Resolve[tenantURLs](tenantURLsBinding)
-	if err != nil {
-		return InviteMail(ctx), nil
-	}
-	base, err := urls.URL(ctx, "/invitation/")
-	if err != nil {
-		return nil, err
-	}
-	params := map[string]any{"name": facades.Config().GetString("app.name")}
-	return func(token string) (string, string) {
-		return corehttp.Text(ctx, "access.mail_invite_subject", params), corehttp.Text(ctx, "access.mail_invite_body", params) + "\n\n" + base + token + "\n\n" + corehttp.Text(ctx, "access.mail_ignore", params)
-	}, nil
 }
 
 // AccountChecker is Defender's internal contracts.AccountPermissions: it

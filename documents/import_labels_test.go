@@ -105,7 +105,7 @@ func importReviewFixture(t *testing.T, grantOwner bool) (*Accounts, *gormio.DB, 
 	}
 	t.Cleanup(func() { _ = raw.Close() })
 	for _, statement := range []string{
-		`CREATE TABLE member_users(tenant_id INTEGER,id INTEGER,name TEXT,email TEXT,password TEXT,created_at TIMESTAMP,created_by INTEGER,updated_at TIMESTAMP,updated_by INTEGER,status TEXT DEFAULT 'active',last_sign_in_at TIMESTAMP,email_verified_at TIMESTAMP,password_changed_at TIMESTAMP,mfa_enabled_at TIMESTAMP,password_change_required BOOLEAN DEFAULT 0,avatar_version TEXT DEFAULT '',PRIMARY KEY(tenant_id,id))`,
+		`CREATE TABLE member_users(tenant_id INTEGER,id INTEGER,name TEXT,email TEXT,password TEXT,created_at TIMESTAMP,created_by INTEGER,updated_at TIMESTAMP,updated_by INTEGER,status TEXT DEFAULT 'active',last_sign_in_at TIMESTAMP,email_verified_at TIMESTAMP,password_changed_at TIMESTAMP,mfa_enabled_at TIMESTAMP,avatar_version TEXT DEFAULT '',PRIMARY KEY(tenant_id,id))`,
 		`CREATE TABLE member_roles(tenant_id INTEGER,id INTEGER,name TEXT,display_name TEXT,description TEXT,created_at TIMESTAMP,updated_at TIMESTAMP,PRIMARY KEY(tenant_id,id))`,
 		`CREATE TABLE member_permissions(tenant_id INTEGER,id INTEGER,name TEXT,module TEXT,description TEXT,created_at TIMESTAMP,updated_at TIMESTAMP,PRIMARY KEY(tenant_id,id))`,
 		`CREATE TABLE member_role_user(tenant_id INTEGER,role_id INTEGER,user_id INTEGER,PRIMARY KEY(tenant_id,role_id,user_id))`,

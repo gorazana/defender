@@ -14,6 +14,7 @@ import (
 	"github.com/gorazana/core/facades"
 	"github.com/gorazana/core/kernel/errs"
 	"github.com/gorazana/core/kernel/scope"
+	coremodule "github.com/gorazana/core/module"
 	"github.com/gorazana/defender/database/entities"
 	"github.com/gorazana/defender/database/mappers"
 )
@@ -22,7 +23,12 @@ import (
 // rows of the realm in scope, in the installation tables (permissions,
 // permission_role, permission_user) for tenant 0 and in the tenant's member
 // tables otherwise. It holds the SQL that left core's authz in step 14.
-type Catalogue struct{}
+type Catalogue struct {
+	// Declared lists the permission names a module installed in the
+	// application declares now (security.Declarations); nil reads the
+	// application's module registry. Prune never removes them (ADR-23 R63.2).
+	Declared func(ctx context.Context) (map[string]bool, error)
+}
 
 var _ coresecurity.Catalogue = Catalogue{}
 
@@ -214,20 +220,30 @@ func grantRole(tx coredatabase.Tx, role uint, permissions []uint) error {
 // Ownership is the row's module column, so another module's permissions are
 // never touched; grants go first, in batches of 500, so no grant ever names a
 // missing permission.
-func (Catalogue) Prune(ctx context.Context, module string, keep []string, apply bool) (coresecurity.Pruned, error) {
+//
+// A name it would remove that a module installed in the application declares
+// now is errs.Conflict access.catalogue.declared, naming the first such name
+// in name order; nothing is written, and apply == false answers the same
+// (ADR-23 R63.2). The protection is by declaration, not by a list of owners:
+// a module may still prune a name it no longer declares.
+func (c Catalogue) Prune(ctx context.Context, module string, keep []string, apply bool) (coresecurity.Pruned, error) {
 	defer grantsChanged(ctx)
 	if !validModule(module) {
 		return coresecurity.Pruned{}, errs.New(errs.Invalid, "access.catalogue.invalid_module", "access.access_invalid")
 	}
+	declared, err := c.declared(ctx)
+	if err != nil {
+		return coresecurity.Pruned{}, err
+	}
 	if scope.From(ctx).Tenant == 0 {
 		orm := facades.Orm().WithContext(persistenceContext(ctx))
 		if !apply {
-			return pruneInstallation(orm.Query(), module, keep, false)
+			return pruneInstallation(orm.Query(), module, keep, declared, false)
 		}
 		var pruned coresecurity.Pruned
 		err := orm.Transaction(func(tx contractsorm.Query) error {
 			var err error
-			pruned, err = pruneInstallation(tx, module, keep, true)
+			pruned, err = pruneInstallation(tx, module, keep, declared, true)
 			return err
 		})
 		if err != nil {
@@ -240,12 +256,12 @@ func (Catalogue) Prune(ctx context.Context, module string, keep []string, apply 
 		return coresecurity.Pruned{}, err
 	}
 	if !apply {
-		return pruneTenant(db, module, keep, false)
+		return pruneTenant(db, module, keep, declared, false)
 	}
 	var pruned coresecurity.Pruned
 	err = db.Transaction(func(tx coredatabase.Tx) error {
 		var err error
-		pruned, err = pruneTenant(tx, module, keep, true)
+		pruned, err = pruneTenant(tx, module, keep, declared, true)
 		return err
 	})
 	if err != nil {
@@ -257,24 +273,55 @@ func (Catalogue) Prune(ctx context.Context, module string, keep []string, apply 
 // pruneBatch bounds the permission ids of one grant statement.
 const pruneBatch = 500
 
-// prunable lists the ids of module's rows whose name is not kept.
-func prunable(rows []entities.Permission, keep []string) []uint {
-	ids := make([]uint, 0, len(rows))
-	for _, row := range rows {
-		if !slices.Contains(keep, row.Name) {
-			ids = append(ids, row.ID)
-		}
+// declared is the application's declared permission names.
+func (c Catalogue) declared(ctx context.Context) (map[string]bool, error) {
+	if c.Declared != nil {
+		return c.Declared(ctx)
 	}
-	return ids
+	registry, err := coremodule.Of(facades.App())
+	if err != nil {
+		return nil, errs.Wrap(err, errs.Unavailable, "access.catalogue.unavailable")
+	}
+	out := map[string]bool{}
+	for _, permission := range coresecurity.Declarations.All(registry) {
+		out[permission.Name] = true
+	}
+	return out, nil
 }
 
-func pruneInstallation(query contractsorm.Query, module string, keep []string, apply bool) (coresecurity.Pruned, error) {
+// prunable lists the ids of module's rows whose name is not kept; a name
+// that is declared is errs.Conflict access.catalogue.declared (the first in
+// name order), before anything is counted or written.
+func prunable(rows []entities.Permission, keep []string, declared map[string]bool) ([]uint, error) {
+	ids := make([]uint, 0, len(rows))
+	var refused []string
+	for _, row := range rows {
+		if slices.Contains(keep, row.Name) {
+			continue
+		}
+		if declared[row.Name] {
+			refused = append(refused, row.Name)
+		}
+		ids = append(ids, row.ID)
+	}
+	if len(refused) > 0 {
+		slices.Sort(refused)
+		return nil, errs.New(errs.Conflict, "access.catalogue.declared", "access.access_conflict").
+			With(errs.Field{Path: "permission", Code: "access.catalogue.declared", Message: refused[0]})
+	}
+	return ids, nil
+}
+
+func pruneInstallation(query contractsorm.Query, module string, keep []string, declared map[string]bool, apply bool) (coresecurity.Pruned, error) {
 	var pruned coresecurity.Pruned
 	var rows []entities.Permission
 	if err := query.Model(&entities.Permission{}).Select("id", "name").Where("module = ?", module).Find(&rows); err != nil {
 		return pruned, err
 	}
-	ids := prunable(rows, keep)
+	ids, err := prunable(rows, keep, declared)
+	if err != nil {
+		return pruned, err
+	}
 	pruned.Permissions = int64(len(ids))
 	for start := 0; start < len(ids); start += pruneBatch {
 		chunk := ids[start:min(start+pruneBatch, len(ids))]
@@ -302,7 +349,7 @@ func pruneInstallation(query contractsorm.Query, module string, keep []string, a
 	return pruned, nil
 }
 
-func pruneTenant(db coredatabase.Tx, module string, keep []string, apply bool) (coresecurity.Pruned, error) {
+func pruneTenant(db coredatabase.Tx, module string, keep []string, declared map[string]bool, apply bool) (coresecurity.Pruned, error) {
 	var pruned coresecurity.Pruned
 	var members []entities.MemberPermission
 	if err := db.Query().Model(&entities.MemberPermission{}).Where("module = ?", module).Find(&members); err != nil {
@@ -312,7 +359,10 @@ func pruneTenant(db coredatabase.Tx, module string, keep []string, apply bool) (
 	for _, member := range members {
 		rows = append(rows, entities.Permission{ID: member.ID, Name: member.Name})
 	}
-	ids := prunable(rows, keep)
+	ids, err := prunable(rows, keep, declared)
+	if err != nil {
+		return pruned, err
+	}
 	pruned.Permissions = int64(len(ids))
 	for start := 0; start < len(ids); start += pruneBatch {
 		chunk := ids[start:min(start+pruneBatch, len(ids))]

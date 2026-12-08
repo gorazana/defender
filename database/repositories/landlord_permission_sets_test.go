@@ -23,7 +23,7 @@ func landlordTestDB(t *testing.T) (memberTestProvider, context.Context, context.
 	t.Helper()
 	p, a, b := memberTestDB(t)
 	for _, q := range []string{
-		`CREATE TABLE users(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT,email TEXT UNIQUE,password TEXT,status TEXT DEFAULT 'active',last_sign_in_at TIMESTAMP,email_verified_at TIMESTAMP,password_changed_at TIMESTAMP,password_change_required BOOLEAN DEFAULT 0,mfa_enabled_at TIMESTAMP,avatar_version TEXT DEFAULT '',created_by INTEGER,created_at TIMESTAMP,updated_by INTEGER,updated_at TIMESTAMP)`,
+		`CREATE TABLE users(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT,email TEXT UNIQUE,password TEXT,status TEXT DEFAULT 'active',last_sign_in_at TIMESTAMP,email_verified_at TIMESTAMP,password_changed_at TIMESTAMP,mfa_enabled_at TIMESTAMP,avatar_version TEXT DEFAULT '',created_by INTEGER,created_at TIMESTAMP,updated_by INTEGER,updated_at TIMESTAMP)`,
 		`CREATE TABLE roles(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT UNIQUE,display_name TEXT,description TEXT,created_at TIMESTAMP,updated_at TIMESTAMP)`,
 		`CREATE TABLE permissions(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT UNIQUE,module TEXT,description TEXT,created_at TIMESTAMP,updated_at TIMESTAMP)`,
 		`CREATE TABLE role_user(role_id INTEGER,user_id INTEGER,PRIMARY KEY(role_id,user_id))`,
@@ -275,7 +275,7 @@ func TestLandlordGrantWritesInvalidateTheRequestPermissionSets(t *testing.T) {
 	if !check(ada.ID) {
 		t.Fatal("reactivated account not seen in the same request")
 	}
-	mustBump("Users.UpdatePassword", func() error { return users.UpdatePassword(ctx, ada.ID, "new", ada.ID, false) })
+	mustBump("Users.UpdatePassword", func() error { return users.UpdatePassword(ctx, ada.ID, "new", ada.ID) })
 	mustBump("Roles.Delete", func() error { return roles.Delete(ctx, role.ID) })
 	if check(ada.ID) {
 		t.Fatal("deleted role still grants in the same request")
@@ -305,7 +305,7 @@ var grantWriters = []string{
 // must be listed here or defer grantsChanged.
 var grantNeutral = []string{
 	"Count", "FindByIDs", "Get", "List", "Members", "NameTaken", "Credential", "EmailExists", "EmailTaken",
-	"FindByEmail", "FindByID", "GetMany", "PasswordChangeRequired", "Recent", "Search",
+	"FindByEmail", "FindByID", "GetMany", "Recent", "Search",
 	// Sign-in time and a same-password rehash change no grant, status or existence.
 	"RecordSignIn", "RehashPassword",
 }

@@ -25,7 +25,8 @@ func Permissions() []coresecurity.Permission {
 	}
 	// Account security (M-ACCOUNTS).
 	return append(definitions,
-		coresecurity.Permission{Name: "access.users.invite", Label: "Invite people by email", Available: coresecurity.Everywhere},
+		coresecurity.Permission{Name: "access.users.invite", Label: "See, renew and withdraw invitation links", Available: coresecurity.Everywhere},
+		coresecurity.Permission{Name: "access.users.reset_password", Label: "Send another person a password reset link", Available: coresecurity.Everywhere},
 		coresecurity.Permission{Name: "access.users.reset_mfa", Label: "Reset another person's two-step verification", Available: coresecurity.Everywhere},
 		coresecurity.Permission{Name: "access.security_policy.manage", Label: "Change the sign-in security policy", Available: coresecurity.Everywhere},
 	)

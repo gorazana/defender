@@ -249,8 +249,7 @@ func TestTwoFactor(t *testing.T) {
 	// tenant's host (ADR-23 R43, R59.4).
 	owner := accounttest.Owner(t, app, scope.TenantID(tenant), "northwind.example.test", "owner@example.test", password)
 	created := owner.JSON("POST", "/admin/users", map[string]any{"name": "Member", "email": "member@example.test", "password": password, "password_confirmation": password}, 201)
-	temporary, _ := created["temporary_password"].(string)
-	accessfixture.ChooseOwnPassword(t, app, "northwind.example.test", "member@example.test", temporary, password)
+	accessfixture.RedeemLink(t, app, "northwind.example.test", accessfixture.LinkOf(t, created), password)
 	var linksMemberID uint
 	if e := pool.QueryRow("SELECT id FROM member_users WHERE tenant_id = ? AND email = ?", tenant, "member@example.test").Scan(&linksMemberID); e != nil {
 		t.Fatal(e)

@@ -10,5 +10,5 @@ import (
 // recovery builds the account link use case for either realm.
 func recovery(users contracts.UserRepository, passwords contracts.PasswordHasher) *usecases.Recovery {
 	return &usecases.Recovery{Users: users, Passwords: passwords, Mail: security.AccountMail{},
-		Tokens: repositories.AccountStore{}, Detach: security.DetachAccountSend}
+		Tokens: repositories.AccountStore{}, Detach: security.DetachAccountSend, Links: security.Links{}, Audit: security.AuditLink}
 }

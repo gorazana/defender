@@ -354,7 +354,7 @@ func replaceAccess(tx coredatabase.Tx, id uint, a contracts.UserAccess) error {
 	}
 	return createAll(tx, permissions)
 }
-func (r *MemberUsers) UpdatePassword(ctx context.Context, id uint, hash string, updatedBy uint, changeRequired bool) error {
+func (r *MemberUsers) UpdatePassword(ctx context.Context, id uint, hash string, updatedBy uint) error {
 	defer grantsChanged(ctx)
 	r, scopeErr := r.at(ctx)
 	if scopeErr != nil {
@@ -362,7 +362,7 @@ func (r *MemberUsers) UpdatePassword(ctx context.Context, id uint, hash string, 
 	}
 	now := time.Now().UTC()
 	res, err := r.db.Query().Model(&entities.MemberUser{}).Where("id = ?", id).Update(map[string]any{
-		"password": hash, "password_changed_at": now, "updated_at": now, "updated_by": updatedBy, "password_change_required": changeRequired})
+		"password": hash, "password_changed_at": now, "updated_at": now, "updated_by": updatedBy})
 	if err != nil {
 		return err
 	}
@@ -371,22 +371,6 @@ func (r *MemberUsers) UpdatePassword(ctx context.Context, id uint, hash string, 
 	}
 	// A new password ends every signed-in session in the index.
 	return endMemberSessions(r.db, []uint{id}, contracts.EndedPasswordChanged)
-}
-
-// PasswordChangeRequired reads only the must-change flag of one tenant account.
-func (r *MemberUsers) PasswordChangeRequired(ctx context.Context, id uint) (bool, error) {
-	r, scopeErr := r.at(ctx)
-	if scopeErr != nil {
-		return false, scopeErr
-	}
-	var rows []entities.MemberUser
-	if err := r.db.Query().Model(&entities.MemberUser{}).Select("password_change_required").Where("id = ?", id).Limit(1).Find(&rows); err != nil {
-		return false, err
-	}
-	if len(rows) == 0 {
-		return false, contracts.ErrUserNotFound
-	}
-	return rows[0].PasswordChangeRequired, nil
 }
 
 var _ contracts.PasswordRehasher = (*MemberUsers)(nil)

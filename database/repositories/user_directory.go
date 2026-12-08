@@ -156,11 +156,10 @@ func replaceUserAccess(tx contractsorm.Query, userID uint, access contracts.User
 	return nil
 }
 
-func (r *Users) UpdatePassword(ctx context.Context, id uint, hash string, updatedBy uint, changeRequired bool) error {
+func (r *Users) UpdatePassword(ctx context.Context, id uint, hash string, updatedBy uint) error {
 	defer grantsChanged(ctx)
 	result, err := r.query(ctx).Model(&entities.User{}).Where("id = ?", id).Update(map[string]any{
 		"password": hash, "password_changed_at": time.Now(), "updated_by": updatedBy, "updated_at": time.Now(),
-		"password_change_required": changeRequired,
 	})
 	if err != nil {
 		return err
@@ -171,18 +170,6 @@ func (r *Users) UpdatePassword(ctx context.Context, id uint, hash string, update
 	// A new password ends every signed-in session in the index; the caller
 	// signs the current browser in again when it should stay.
 	return endSessions(r.query(ctx), []uint{id}, contracts.EndedPasswordChanged)
-}
-
-// PasswordChangeRequired reads only the must-change flag of one account.
-func (r *Users) PasswordChangeRequired(ctx context.Context, id uint) (bool, error) {
-	var rows []entities.User
-	if err := r.query(ctx).Select("id", "password_change_required").Where("id = ?", id).Limit(1).Get(&rows); err != nil {
-		return false, err
-	}
-	if len(rows) == 0 {
-		return false, contracts.ErrUserNotFound
-	}
-	return rows[0].PasswordChangeRequired, nil
 }
 
 // endSessions closes the open session index entries of the listed accounts.

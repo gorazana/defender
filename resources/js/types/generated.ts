@@ -59,7 +59,7 @@ export interface AccountSecurity {
  */
 export interface TwoFactorPage {
   step: string;
-  sign_in_options?: any /* core.SignInOption */[];
+  sign_in_options?: any /* contracts.SignInOption */[];
   required: boolean;
   qr: string[];
   secret: string;
@@ -145,7 +145,7 @@ export interface APIExternalLinks {
  * AuthPage identifies the public form; safe old input/errors are shared props.
  */
 export interface AuthPage {
-  sign_in_options?: any /* core.SignInOption */[];
+  sign_in_options?: any /* contracts.SignInOption */[];
   registrationEnabled: boolean;
   registration: boolean;
 }
@@ -395,20 +395,48 @@ export interface UsersPage {
   closeUrl: string;
   inviteHelpUrl?: string;
   /**
-   * OneTimeReveal is the generated temporary password of an account just
-   * created or reset, present on the one render after that change only
-   * (PWD-01). It is the only credential a page ever receives.
+   * LinkReveal is the one-time account link just issued (an invitation or
+   * a reset), present on the one render after that change only (ADR-23
+   * R62.1). It is the only secret a page ever receives.
    */
-  oneTimeReveal?: OneTimeReveal;
+  linkReveal?: LinkReveal;
+  /**
+   * Invitations are the realm's pending invitations, without their links,
+   * for administrators who may renew or withdraw them (ADR-23 R62.4).
+   */
+  invitations?: PendingInvitationView[];
 }
 /**
- * OneTimeReveal shows a generated temporary password once, with the account
- * it belongs to.
+ * LinkReveal shows a one-time invitation or reset link once, with the
+ * account it belongs to and whether it was also emailed.
  */
-export interface OneTimeReveal {
+export interface LinkReveal {
   name: string;
   email: string;
-  value: string;
+  purpose: string; // "invitation" or "reset"
+  url: string;
+  expiresAt: string;
+  mailed: boolean;
+}
+/**
+ * PendingInvitationView is one pending invitation (no link: links are only
+ * shown once, when issued).
+ */
+export interface PendingInvitationView {
+  id: number /* uint */;
+  key: string;
+  name: string;
+  email: string;
+  issuedAt: string;
+  expiresAt: string;
+  viewUrl: string;
+  /**
+   * NewLinkAction issues a new link (every earlier one stops working);
+   * WithdrawAction deletes the invited account. Empty when the viewer may
+   * not manage this account.
+   */
+  newLinkAction?: string;
+  withdrawAction?: string;
 }
 export interface UserRowView {
   person_fields?: { [key: string]: string};
@@ -429,10 +457,6 @@ export interface UserRowView {
   viewUrl: string;
   menu: UserActionItem[];
   isSelf: boolean;
-  /**
-   * PasswordChangeRequired marks an account holding a temporary password.
-   */
-  passwordChangeRequired?: boolean;
 }
 export interface UserActionItem {
   label: string;
@@ -544,9 +568,17 @@ export interface UserViewData {
   statusAction: string;
   deleteAction: string;
   /**
-   * InviteAction sends a new invitation to an invited account.
+   * InviteAction issues a new invitation link for an invited account
+   * (shown once); WithdrawAction withdraws the invitation.
    */
   inviteAction?: string;
+  withdrawAction?: string;
+  /**
+   * ResetLinkAction sends the account a password reset link (shown once);
+   * CancelResetAction withdraws its pending reset link.
+   */
+  resetLinkAction?: string;
+  cancelResetAction?: string;
   /**
    * ResetTwoFactorAction turns off the account's two-step verification.
    */
@@ -580,16 +612,12 @@ export interface UserFormData {
   roleOptions: RoleOptionView[];
   permissionGroups: PermissionGroupView[];
   action: string;
-  /**
-   * PasswordAction resets the account's password to a generated temporary
-   * one (POST, no fields; confirm first: the person is signed out).
-   */
-  passwordAction?: string;
   returnUrl: string;
   /**
-   * CanInvite offers "Invite by email" instead of a password.
+   * MailReady says whether the invitation link of a new account is also
+   * emailed; it is shown once either way.
    */
-  canInvite: boolean;
+  mailReady: boolean;
 }
 export interface SelectOptionView {
   value: string;

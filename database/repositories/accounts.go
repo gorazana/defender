@@ -180,3 +180,33 @@ func (r *MemberUsers) createInvited(user *domain.User, grant []string, owner boo
 	user.ID, user.CreatedAt, user.UpdatedAt = id, now, now
 	return nil
 }
+
+// CreateTenantOwner creates user, active, with owner standing in the tenant
+// in scope, in one transaction in the tenant's member tables (ADR-23 R63.1):
+// the same owner-role membership an accepted owner invitation gives. An
+// account already using the address changes nothing: created is false and
+// owner reports whether it holds owner standing.
+func CreateTenantOwner(ctx context.Context, user *domain.User) (created, owner bool, err error) {
+	if scope.From(ctx).Tenant == 0 {
+		return false, false, errors.New("owner standing exists only in a tenant")
+	}
+	users, _, _, _, err := NewMemberRepositories(ctx)
+	if err != nil {
+		return false, false, err
+	}
+	defer grantsChanged(ctx)
+	user.Email = strings.ToLower(strings.TrimSpace(user.Email))
+	user.Status = domain.StatusActive
+	switch err := users.createInvited(user, nil, true); {
+	case errors.Is(err, ErrEmailTaken):
+		existing, found, err := AccountByEmail(ctx, user.Email)
+		if err != nil || !found {
+			return false, false, err
+		}
+		owners, err := OwnerStanding(ctx, []uint{existing.ID})
+		return false, owners[existing.ID], err
+	case err != nil:
+		return false, false, err
+	}
+	return true, true, nil
+}

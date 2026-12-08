@@ -95,14 +95,10 @@ func (p *AccessProvider) Register(app foundation.Application) {
 		ui.RouteKey{Key: "auth.logout", Route: "access.logout.store"},
 		ui.RouteKey{Key: "auth.account", Route: "access.account.show"},
 		ui.RouteKey{Key: "auth.register", Route: "access.registration.create"},
-		ui.RouteKey{Key: "auth.password_change", Route: "access.password_change.show"},
 		ui.RouteKey{Key: "auth.password_update", Route: "access.account_password.update"},
 		ui.RouteKey{Key: "auth.password_recovery", Route: "access.password_recovery.create"},
 	)
 
-	// A temporary password chosen by someone else holds its owner on the
-	// change page until they choose their own (PWD-01).
-	pipeline.Middleware.Add(r, pipeline.Stage{When: pipeline.AfterSession, Handler: middleware.RequirePasswordChange(security.PasswordChangeRequired)})
 	pipeline.BodyLimits.Add(r, pipeline.BodyLimit{Route: "POST /account/avatar", Bytes: domain.MaxAvatarBytes + (64 << 10)})
 
 	registerHelp(app)

@@ -92,16 +92,19 @@ type invitations struct {
 	err      error
 }
 
-func (i *invitations) Invite(ctx context.Context, u *domain.User, _ usecases.Compose) error {
+func (i *invitations) IssueInvite(ctx context.Context, u *domain.User, deliver usecases.Delivery) (usecases.Link, error) {
 	if u.Status != domain.StatusInvited {
-		return usecases.ErrNotInvited
+		return usecases.Link{}, usecases.ErrNotInvited
+	}
+	if deliver != usecases.MailOnly {
+		return usecases.Link{}, errors.New("a member invitation is mail only")
 	}
 	if i.err != nil {
-		return i.err
+		return usecases.Link{}, i.err
 	}
 	i.sent = append(i.sent, u.Email)
 	i.contexts = append(i.contexts, ctx)
-	return nil
+	return usecases.Link{UserID: u.ID, Purpose: contracts.TokenInvite, Mailed: true}, nil
 }
 
 func memberFixture() (*directory, *usecases.MemberAccounts, personRecords, *links, *invitations, *[]corecontracts.AuditEvent) {
@@ -111,7 +114,6 @@ func memberFixture() (*directory, *usecases.MemberAccounts, personRecords, *link
 	inv := &invitations{}
 	audits := &[]corecontracts.AuditEvent{}
 	m := &usecases.MemberAccounts{Manage: manage, Users: memberUsers{d}, Roles: roleStore{d}, Records: records, Invitations: inv,
-		Compose: func(context.Context) usecases.Compose { return func(string) (string, string) { return "", "" } },
 		Allows: func(_ context.Context, user uint, permission string) (bool, error) {
 			return user == 1 && (permission == contracts.MemberAccountsPermission || permission == contracts.MemberAccountLinkPermission), nil
 		},
@@ -130,11 +132,6 @@ func TestInviteMemberChangesOnlyMailLocale(t *testing.T) {
 			original := scope.Scope{Tenant: 7, Actor: scope.Actor{ID: 1, Kind: scope.User}, Correlation: "invitation-7", Causation: "account-request", Locale: "en", TimeZone: "Europe/London"}
 			ctx, cancel := context.WithCancel(scope.With(t.Context(), original))
 			defer cancel()
-			var composed scope.Scope
-			m.Compose = func(mailCtx context.Context) usecases.Compose {
-				composed = scope.From(mailCtx)
-				return func(string) (string, string) { return "subject", "body" }
-			}
 			result, err := m.InviteMember(ctx, contracts.MemberInvite{Email: "invitee@example.test", Name: "Invitee", Locale: locale, Actor: 1})
 			if err != nil || !result.Sent || len(inv.contexts) != 1 {
 				t.Fatalf("invitation = %+v, %v; delivery contexts = %d", result, err, len(inv.contexts))
@@ -143,8 +140,8 @@ func TestInviteMemberChangesOnlyMailLocale(t *testing.T) {
 			if locale != "" {
 				want.Locale = locale
 			}
-			if got := scope.From(inv.contexts[0]); got != want || composed != want {
-				t.Fatalf("delivery scope = %+v; composition scope = %+v; want %+v", got, composed, want)
+			if got := scope.From(inv.contexts[0]); got != want {
+				t.Fatalf("delivery scope = %+v; want %+v", got, want)
 			}
 			if got := scope.From(ctx); got != original {
 				t.Fatalf("invitation mutated caller scope: %+v", got)
@@ -167,7 +164,7 @@ func TestInviteMemberCreatesInvitedLinkedAccountOnce(t *testing.T) {
 	}
 	id := result.AccountID
 	u := d.hydrate(id)
-	if u.Status != domain.StatusInvited || u.Email != "ada@example.test" || len(u.Roles) != 1 || u.Roles[0].Name != "viewer" || u.PasswordChangeRequired {
+	if u.Status != domain.StatusInvited || u.Email != "ada@example.test" || len(u.Roles) != 1 || u.Roles[0].Name != "viewer" {
 		t.Fatalf("account: %+v", u)
 	}
 	if l.byPerson["p1"] != id || records["p1"].UserID != id || len(inv.sent) != 1 || len(*audits) != 2 {

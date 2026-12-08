@@ -55,7 +55,7 @@ var ErrDown = errors.New("storetest: the store is down")
 // Schema is every table Defender's stores read and write, installation and
 // member, with the columns of its migrations.
 var Schema = []string{
-	`CREATE TABLE users(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT,email TEXT UNIQUE,password TEXT,status TEXT DEFAULT 'active',last_sign_in_at TIMESTAMP,email_verified_at TIMESTAMP,password_changed_at TIMESTAMP,password_change_required BOOLEAN DEFAULT 0,mfa_secret TEXT,mfa_enabled_at TIMESTAMP,mfa_last_step INTEGER DEFAULT 0,avatar_version TEXT DEFAULT '',created_by INTEGER,created_at TIMESTAMP,updated_by INTEGER,updated_at TIMESTAMP)`,
+	`CREATE TABLE users(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT,email TEXT UNIQUE,password TEXT,status TEXT DEFAULT 'active',last_sign_in_at TIMESTAMP,email_verified_at TIMESTAMP,password_changed_at TIMESTAMP,mfa_secret TEXT,mfa_enabled_at TIMESTAMP,mfa_last_step INTEGER DEFAULT 0,avatar_version TEXT DEFAULT '',created_by INTEGER,created_at TIMESTAMP,updated_by INTEGER,updated_at TIMESTAMP)`,
 	`CREATE TABLE roles(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT UNIQUE,display_name TEXT,description TEXT,created_at TIMESTAMP,updated_at TIMESTAMP)`,
 	`CREATE TABLE permissions(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT UNIQUE,module TEXT,description TEXT,created_at TIMESTAMP,updated_at TIMESTAMP)`,
 	`CREATE TABLE role_user(role_id INTEGER,user_id INTEGER,PRIMARY KEY(role_id,user_id))`,
@@ -66,7 +66,7 @@ var Schema = []string{
 	`CREATE TABLE account_avatars(user_id INTEGER PRIMARY KEY,version TEXT,media_type TEXT,content_base64 TEXT)`,
 	`CREATE TABLE member_sso_policy(tenant_id INTEGER PRIMARY KEY,required BOOLEAN NOT NULL DEFAULT false,break_glass_user_id INTEGER NOT NULL DEFAULT 0,revision INTEGER NOT NULL DEFAULT 0)`,
 	`CREATE TABLE member_external_identities(tenant_id INTEGER,provider_id TEXT,subject TEXT,provider_label TEXT,user_id INTEGER,created_at TEXT,PRIMARY KEY(tenant_id,provider_id,subject))`,
-	`CREATE TABLE member_users(tenant_id INTEGER,id INTEGER,name TEXT,email TEXT,password TEXT,created_at TIMESTAMP,created_by INTEGER,updated_at TIMESTAMP,updated_by INTEGER,status TEXT DEFAULT 'active',last_sign_in_at TIMESTAMP,email_verified_at TIMESTAMP,password_changed_at TIMESTAMP,mfa_secret TEXT,mfa_enabled_at TIMESTAMP,mfa_last_step INTEGER DEFAULT 0,password_change_required BOOLEAN DEFAULT 0,avatar_version TEXT DEFAULT '',PRIMARY KEY(tenant_id,id),UNIQUE(tenant_id,email))`,
+	`CREATE TABLE member_users(tenant_id INTEGER,id INTEGER,name TEXT,email TEXT,password TEXT,created_at TIMESTAMP,created_by INTEGER,updated_at TIMESTAMP,updated_by INTEGER,status TEXT DEFAULT 'active',last_sign_in_at TIMESTAMP,email_verified_at TIMESTAMP,password_changed_at TIMESTAMP,mfa_secret TEXT,mfa_enabled_at TIMESTAMP,mfa_last_step INTEGER DEFAULT 0,avatar_version TEXT DEFAULT '',PRIMARY KEY(tenant_id,id),UNIQUE(tenant_id,email))`,
 	`CREATE TABLE member_account_sessions(tenant_id INTEGER,id TEXT,user_id INTEGER,device TEXT,address TEXT,created_at INTEGER,last_seen_at INTEGER,ended_at INTEGER,ended_reason TEXT,PRIMARY KEY(tenant_id,id))`,
 	`CREATE TABLE member_account_avatars(tenant_id INTEGER,user_id INTEGER,version TEXT,media_type TEXT,content_base64 TEXT,PRIMARY KEY(tenant_id,user_id))`,
 	`CREATE TABLE access_person_accounts(tenant_id INTEGER,person_id TEXT,user_id INTEGER,email TEXT,name TEXT,locale TEXT,role_keys TEXT,created_by INTEGER,created_at DATETIME,PRIMARY KEY(tenant_id,person_id))`,

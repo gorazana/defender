@@ -66,7 +66,9 @@ func inviteImported(app foundation.Application, ctx context.Context, emails []st
 		if err != nil {
 			return err
 		}
-		if err := invitations.Invite(ctx, user, security.InviteMail(ctx)); err != nil && !errors.Is(err, usecases.ErrTooManyRequests) && !errors.Is(err, usecases.ErrNotInvited) {
+		// Mail only: an import shows no link; without mail the account is
+		// given a link from the users page (New link).
+		if _, err := invitations.IssueInvite(ctx, user, usecases.MailOnly); err != nil && !errors.Is(err, usecases.ErrTooManyRequests) && !errors.Is(err, usecases.ErrNotInvited) && !errors.Is(err, usecases.ErrMailNotReady) {
 			return err
 		}
 	}
