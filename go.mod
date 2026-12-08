@@ -9,7 +9,7 @@ require (
 	github.com/goravel/framework v1.18.0
 	github.com/goravel/gin v1.18.0
 	github.com/goravel/sqlite v1.18.0
-	github.com/gorazana/core v0.8.3-0.20261207225540-72d864a1c32a
+	github.com/gorazana/core v0.8.3-0.20261208070416-0b2a301d12a0
 	github.com/jackc/pgx/v5 v5.9.2
 	github.com/ncruces/go-sqlite3 v0.25.0
 	github.com/stretchr/testify v1.12.1

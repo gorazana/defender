@@ -399,6 +399,16 @@ func production(env string) bool {
 	return env == "" || strings.EqualFold(env, "production")
 }
 
+// tenantURLsBinding resolves Tenancy's optional tenancy.urls capability.
+const tenantURLsBinding = "tenancy.urls"
+
+// tenantURLs is the part of tenancy.urls Defender uses (the consumer owns
+// the interface): an absolute URL on the primary domain of the tenant in
+// ctx's scope.
+type tenantURLs interface {
+	URL(ctx context.Context, path string) (string, error)
+}
+
 // inviteCompose renders the invitation email; in a tenant the link is the
 // tenant's own address when Tenancy offers one (tenancy.urls), so an owner
 // invited from the installation host accepts on the tenant host.
@@ -406,7 +416,7 @@ func inviteCompose(ctx context.Context) (usecases.Compose, error) {
 	if scope.From(ctx).Tenant == 0 {
 		return InviteMail(ctx), nil
 	}
-	urls, err := facades.Resolve[corecontracts.TenantURLs](corecontracts.TenantURLsBinding)
+	urls, err := facades.Resolve[tenantURLs](tenantURLsBinding)
 	if err != nil {
 		return InviteMail(ctx), nil
 	}

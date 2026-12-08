@@ -40,7 +40,7 @@ func TestAvatarsIsolateLandlordAndTenantsAndRollbackReplacement(t *testing.T) {
 		p.exec(t, `INSERT INTO member_users(tenant_id,id,name,email,status) VALUES(?,7,'Avatar','avatar@example.test','active')`, tenant)
 	}
 	query := goravelgorm.NewQuery(context.Background(), nil, contractsdatabase.Config{Driver: "sqlite"}, p.orm, testGrammar{sqlite.NewGrammar(nil, "")}, nil, nil, nil, nil)
-	realms := []accountRealm{{landlord: query, orm: avatarTestORM{query: query}}, {scoped: true, tenant: p.tenant(a)}, {scoped: true, tenant: p.tenant(b)}}
+	realms := []accountRealm{{landlord: query, orm: avatarTestORM{query: query}}, p.realm(a), p.realm(b)}
 	for index, realm := range realms {
 		avatar := domain.Avatar{Version: []string{"landlord", "first", "second"}[index], MediaType: "image/png", Data: []byte{byte(index)}}
 		if err := realm.replaceAvatar(7, &avatar); err != nil {

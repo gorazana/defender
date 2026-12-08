@@ -13,7 +13,7 @@ import (
 // account write can overwrite them.
 
 type MemberUser struct {
-	coredatabase.TenantColumn
+	coredatabase.Owned
 	ID                uint       `gorm:"column:id;primaryKey;autoIncrement:false"`
 	Name              string     `gorm:"column:name"`
 	Email             string     `gorm:"column:email"`
@@ -34,7 +34,7 @@ type MemberUser struct {
 }
 
 type MemberRole struct {
-	coredatabase.TenantColumn
+	coredatabase.Owned
 	ID          uint      `gorm:"column:id;primaryKey;autoIncrement:false"`
 	Name        string    `gorm:"column:name"`
 	DisplayName string    `gorm:"column:display_name"`
@@ -44,7 +44,7 @@ type MemberRole struct {
 }
 
 type MemberPermission struct {
-	coredatabase.TenantColumn
+	coredatabase.Owned
 	ID          uint      `gorm:"column:id;primaryKey;autoIncrement:false"`
 	Name        string    `gorm:"column:name"`
 	Module      string    `gorm:"column:module"`
@@ -60,19 +60,19 @@ func (MemberPermission) TableName() string { return "member_permissions" }
 // Grant pivots.
 
 type MemberRoleUser struct {
-	coredatabase.TenantColumn
+	coredatabase.Owned
 	RoleID uint `gorm:"column:role_id;primaryKey;autoIncrement:false"`
 	UserID uint `gorm:"column:user_id;primaryKey;autoIncrement:false"`
 }
 
 type MemberPermissionRole struct {
-	coredatabase.TenantColumn
+	coredatabase.Owned
 	PermissionID uint `gorm:"column:permission_id;primaryKey;autoIncrement:false"`
 	RoleID       uint `gorm:"column:role_id;primaryKey;autoIncrement:false"`
 }
 
 type MemberPermissionUser struct {
-	coredatabase.TenantColumn
+	coredatabase.Owned
 	PermissionID uint `gorm:"column:permission_id;primaryKey;autoIncrement:false"`
 	UserID       uint `gorm:"column:user_id;primaryKey;autoIncrement:false"`
 }

@@ -2,12 +2,16 @@ package defender_test
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"reflect"
 	"testing"
 	"time"
 
+	"github.com/goravel/framework/contracts/binding"
 	frameworkconsole "github.com/goravel/framework/contracts/console"
+	"github.com/goravel/framework/contracts/database/orm"
+	"github.com/goravel/framework/contracts/database/schema"
 	"github.com/goravel/framework/contracts/foundation"
 	frameworkfoundation "github.com/goravel/framework/foundation"
 	coreconsole "github.com/gorazana/core/console"
@@ -29,6 +33,7 @@ func (c catalogueApplyContext) Deadline() (time.Time, bool) { return c.ctx.Deadl
 func (c catalogueApplyContext) Done() <-chan struct{}       { return c.ctx.Done() }
 func (c catalogueApplyContext) Err() error                  { return c.ctx.Err() }
 func (c catalogueApplyContext) Value(key any) any           { return c.ctx.Value(key) }
+func (catalogueApplyContext) Info(string)                   {}
 func (c catalogueApplyContext) Option(key string) string {
 	if key == "installed" {
 		return c.installed
@@ -62,9 +67,34 @@ func catalogueUpgradeRegistry(t *testing.T, app foundation.Application, version 
 	}
 }
 
+// catalogueStoreSchema is the schema modules:apply's scoped-migration step
+// (migrate:scoped, ADR-23 R48) uses on the single store: it creates only
+// core_scoped_migrations; no fixture module declares a scoped migration.
+type catalogueStoreSchema struct {
+	schema.Schema
+	db  *sql.DB
+	orm orm.Orm
+}
+
+func (s catalogueStoreSchema) Connection(string) schema.Schema { return s }
+func (s catalogueStoreSchema) Orm() orm.Orm                    { return s.orm }
+func (s catalogueStoreSchema) HasTable(table string) bool {
+	var n int
+	_ = s.db.QueryRow("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?", table).Scan(&n)
+	return n > 0
+}
+func (s catalogueStoreSchema) Create(table string, _ func(schema.Blueprint)) error {
+	if table != "core_scoped_migrations" {
+		return fmt.Errorf("fixture schema creates only core_scoped_migrations, not %s", table)
+	}
+	_, err := s.db.Exec("CREATE TABLE core_scoped_migrations(signature VARCHAR(255) PRIMARY KEY, applied_at TIMESTAMP)")
+	return err
+}
+
 func TestModuleUpgradeAddsCatalogueRowWithoutGrant(t *testing.T) {
 	db, _ := homeUpgradeStore(t, "", "core")
 	app := frameworkfoundation.App
+	app.Instance(binding.Schema, catalogueStoreSchema{db: db, orm: app.MakeOrm()})
 	app.Instance(security.CatalogueBinding, repositories.Catalogue{})
 	// Supply the remaining columns of the real Defender catalogue and
 	// role schema in this disposable fixture. Existing grants are retained.

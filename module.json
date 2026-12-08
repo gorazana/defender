@@ -136,12 +136,12 @@
       "optional": true
     },
     {
-      "capability": "tenancy.database",
+      "capability": "tenancy.stores",
       "range": "^1",
       "optional": true
     },
     {
-      "capability": "tenancy.operations",
+      "capability": "tenancy.tenants",
       "range": "^1",
       "optional": true
     },

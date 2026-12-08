@@ -9,7 +9,7 @@ import (
 // MemberPersonAccount is an account created for a Directory person through
 // MemberAccounts, with the request it was created from.
 type MemberPersonAccount struct {
-	coredatabase.TenantColumn
+	coredatabase.Owned
 	PersonID  string    `gorm:"column:person_id;primaryKey"`
 	UserID    uint      `gorm:"column:user_id"`
 	Email     string    `gorm:"column:email"`

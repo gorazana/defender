@@ -4,6 +4,7 @@ package fixture
 
 import (
 	"context"
+	coredatabase "github.com/gorazana/core/database"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -107,7 +108,7 @@ func resetTokens(t *testing.T, ctx context.Context, userID uint) int64 {
 		err error
 	)
 	if scope.From(ctx).Tenant != 0 {
-		db, e := facades.TenantDB(ctx)
+		db, e := coredatabase.Scoped(ctx)
 		if e != nil {
 			t.Fatal(e)
 		}

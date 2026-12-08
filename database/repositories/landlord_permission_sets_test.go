@@ -10,65 +10,14 @@ import (
 	"strings"
 	"testing"
 
-	contractsdatabase "github.com/goravel/framework/contracts/database"
-	contractsorm "github.com/goravel/framework/contracts/database/orm"
-	goravelgorm "github.com/goravel/framework/database/gorm"
-	"github.com/goravel/framework/foundation"
-	foundationmock "github.com/goravel/framework/mocks/foundation"
-	"github.com/goravel/sqlite"
-	gormio "gorm.io/gorm"
-
 	"github.com/gorazana/core/authz/permissionset"
-	corecontracts "github.com/gorazana/core/contracts"
-	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/defender/contracts"
 	"github.com/gorazana/defender/domain"
 )
 
-// testOrm is Goravel's ORM on the test SQLite file: the landlord tables
-// through facades.Orm(), and the member tables through facades.TenantDB.
-type testOrm struct {
-	contractsorm.Orm
-	db  *gormio.DB
-	ctx context.Context
-}
-
-func (o testOrm) WithContext(ctx context.Context) contractsorm.Orm { o.ctx = ctx; return o }
-func (o testOrm) Connection(string) contractsorm.Orm               { return o }
-func (o testOrm) Config() contractsdatabase.Config {
-	return contractsdatabase.Config{Driver: "sqlite"}
-}
-
-func (o testOrm) Query() contractsorm.Query {
-	ctx := o.ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	return goravelgorm.NewQuery(ctx, nil, o.Config(), o.db, testGrammar{sqlite.NewGrammar(nil, "")}, nil, nil, nil, nil)
-}
-
-func (o testOrm) Transaction(fn func(contractsorm.Query) error) error {
-	tx, err := o.Query().BeginTransaction()
-	if err != nil {
-		return err
-	}
-	if err := fn(tx); err != nil {
-		_ = tx.Rollback()
-		return err
-	}
-	return tx.Commit()
-}
-
-// testTenantDatabases places every tenant scope on the test file.
-type testTenantDatabases struct{}
-
-func (testTenantDatabases) TenantDatabase(ctx context.Context) (corecontracts.TenantDatabase, error) {
-	tenant := scope.From(ctx).Tenant
-	return corecontracts.TenantDatabase{Driver: "sqlite", TenantID: uint(tenant), Connection: "shared"}, nil
-}
-
 // landlordTestDB adds the landlord access tables to the member test file and
-// installs an application whose ORM and tenant databases open that file. The
+// uses the application memberTestDB installed, whose ORM and tenant stores
+// open that file. The
 // grant tables have no foreign keys, so dangling grants can be written.
 func landlordTestDB(t *testing.T) (memberTestProvider, context.Context, context.Context) {
 	t.Helper()
@@ -89,12 +38,6 @@ func landlordTestDB(t *testing.T) (memberTestProvider, context.Context, context.
 	for _, definition := range permissionSetCatalogue {
 		p.exec(t, `INSERT INTO permissions(name,module,description)VALUES(?,?,?)`, definition.Name, permissionOwner(definition.Name), definition.Label)
 	}
-	app := foundationmock.NewApplication(t)
-	app.EXPECT().MakeOrm().Return(testOrm{db: p.orm}).Maybe()
-	app.EXPECT().Make(corecontracts.TenantDatabaseProviderBinding).Return(testTenantDatabases{}, nil).Maybe()
-	previous := foundation.App
-	foundation.App = app
-	t.Cleanup(func() { foundation.App = previous })
 	return p, a, b
 }
 

@@ -21,9 +21,9 @@ func (p *MemberPermissions) All(ctx context.Context) ([]domain.Permission, error
 	}
 	return p.all(p.db)
 }
-func (p *MemberPermissions) all(t coredatabase.TenantDB) ([]domain.Permission, error) {
+func (p *MemberPermissions) all(t coredatabase.Tx) ([]domain.Permission, error) {
 	var rows []entities.MemberPermission
-	if err := t.Model(&entities.MemberPermission{}).Order("module, name").Find(&rows); err != nil {
+	if err := t.Query().Model(&entities.MemberPermission{}).Order("module, name").Find(&rows); err != nil {
 		return nil, err
 	}
 	return mappers.MemberPermissionsToDomain(rows), nil
@@ -31,12 +31,12 @@ func (p *MemberPermissions) all(t coredatabase.TenantDB) ([]domain.Permission, e
 
 // some reads only the given permissions, in the order of all; no IDs read
 // nothing.
-func (p *MemberPermissions) some(t coredatabase.TenantDB, ids []uint) ([]domain.Permission, error) {
+func (p *MemberPermissions) some(t coredatabase.Tx, ids []uint) ([]domain.Permission, error) {
 	if len(ids) == 0 {
 		return []domain.Permission{}, nil
 	}
 	var rows []entities.MemberPermission
-	if err := t.Model(&entities.MemberPermission{}).WhereIn("id", anyIDs(ids)).Order("module, name").Find(&rows); err != nil {
+	if err := t.Query().Model(&entities.MemberPermission{}).WhereIn("id", anyIDs(ids)).Order("module, name").Find(&rows); err != nil {
 		return nil, err
 	}
 	return mappers.MemberPermissionsToDomain(rows), nil
@@ -46,7 +46,7 @@ func (p *MemberPermissions) Count(ctx context.Context) (int64, error) {
 	if scopeErr != nil {
 		return 0, scopeErr
 	}
-	return p.db.Model(&entities.MemberPermission{}).Count()
+	return p.db.Query().Model(&entities.MemberPermission{}).Count()
 }
 func (p *MemberPermissions) FindByIDs(ctx context.Context, ids []uint) ([]domain.Permission, error) {
 	p, scopeErr := p.at(ctx)
@@ -144,7 +144,7 @@ func (a *MemberAuthorization) Permissions(ctx context.Context, userID uint) ([]s
 		" WHERE " + active
 	var names []string
 	err := a.db.Table("member_permissions").
-		Where("("+p+".id IN ("+direct+") OR "+p+".id IN ("+viaRole+"))", a.db.TenantID, userID, a.db.TenantID, userID).
+		Where("("+p+".id IN ("+direct+") OR "+p+".id IN ("+viaRole+"))", a.db.Tenant(), userID, a.db.Tenant(), userID).
 		Pluck("name", &names)
 	return names, err
 }

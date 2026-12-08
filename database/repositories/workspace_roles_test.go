@@ -9,11 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/goravel/framework/foundation"
-	foundationmock "github.com/goravel/framework/mocks/foundation"
-
 	corecontracts "github.com/gorazana/core/contracts"
 	"github.com/gorazana/core/kernel/scope"
+	"github.com/gorazana/defender/internal/storetest"
 )
 
 type workspaceRoleLocaleKey struct{}
@@ -50,7 +48,7 @@ func TestWorkspaceActorRoleLabelsUseTrustedDefaultsAndPreserveStoredValues(t *te
 		}
 		translations[locale] = catalogue
 	}
-	foundation.App.(*foundationmock.Application).EXPECT().Make(corecontracts.TranslatorBinding).Return(translations, nil).Maybe()
+	storetest.Install(t, p.orm, map[string]any{corecontracts.TranslatorBinding: translations})
 
 	// Exercise the actual shell adapter and its trusted realm selection. The
 	// same IDs exist in both tenant stores and in the landlord store.

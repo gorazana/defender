@@ -19,7 +19,7 @@ func redeemFixture(t *testing.T) (memberTestProvider, context.Context, accountRe
 	p.exec(t, `INSERT INTO member_users(tenant_id,id,name,email,password,status) VALUES (1,7,'Invited','invited@example.test','','invited')`)
 	p.exec(t, `INSERT INTO member_account_tokens(tenant_id,id,user_id,purpose,email,token_hash,expires_at,created_at) VALUES (1,'tok',7,'invite','invited@example.test','h',?,?)`, now.Add(time.Hour).UnixMilli(), now.UnixMilli())
 	p.exec(t, `INSERT INTO member_account_sessions(tenant_id,id,user_id,created_at) VALUES (1,'s1',7,1)`)
-	realm := accountRealm{scoped: true, tenant: p.tenant(ctx)}
+	realm := p.realm(ctx)
 	return p, ctx, realm, contracts.Redemption{TokenID: "tok", UserID: 7, Email: "invited@example.test", PasswordHash: "new-hash", Activate: true, Now: now}
 }
 

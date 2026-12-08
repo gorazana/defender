@@ -8,7 +8,7 @@ import (
 	"github.com/goravel/framework/contracts/config"
 	"github.com/goravel/framework/contracts/foundation"
 
-	corecontracts "github.com/gorazana/core/contracts"
+	"github.com/gorazana/core/contracts/tenancy"
 	"github.com/gorazana/core/jobs"
 	"github.com/gorazana/core/kernel/errs"
 	"github.com/gorazana/core/module"
@@ -28,10 +28,10 @@ func sessionLifetime(cfg config.Config) time.Duration {
 	return time.Duration(cfg.GetInt("session.lifetime", 120)) * time.Minute
 }
 
-// sessionPruner builds the pruning use case. The job only runs under the
-// Jobs worker, whose provider requires the tenancy operations binding, so
-// a binding that does not resolve is a fault: the run fails (and retries)
-// rather than pruning the platform alone and reporting success.
+// sessionPruner builds the pruning use case. tenancy.tenants is always
+// bound (core's single-tenant default or Tenancy), so a binding that does
+// not resolve is a fault: the run fails (and retries) rather than pruning
+// the platform alone and reporting success.
 func sessionPruner(app foundation.Application) (usecases.SessionPruner, error) {
 	registry, err := module.Of(app)
 	if err != nil {
@@ -44,11 +44,11 @@ func sessionPruner(app foundation.Application) (usecases.SessionPruner, error) {
 	if err != nil {
 		return usecases.SessionPruner{}, err
 	}
-	operations, err := resolveIntegration[corecontracts.TenantOperations](app, corecontracts.TenantOperationsBinding)
+	tenants, err := resolveIntegration[tenancy.Tenants](app, tenancy.TenantsBinding)
 	if err != nil {
 		return usecases.SessionPruner{}, err
 	}
-	return usecases.SessionPruner{Store: security.Store(), Tenants: operations, Idle: sessionLifetime(cfg)}, nil
+	return usecases.SessionPruner{Store: security.Store(), Tenants: tenants, Idle: sessionLifetime(cfg)}, nil
 }
 
 func pruneSessions(app foundation.Application, ctx context.Context) (err error) {
@@ -83,7 +83,7 @@ func pruneSessions(app foundation.Application, ctx context.Context) (err error) 
 
 // registerSessionPruning declares the job and its nightly schedule. One
 // platform run covers every tenant: the use case enters each through
-// TenantOperations (operation lock and tenant scope), so a tenant cannot
+// tenancy.Tenants.Enter (operation lock and tenant scope), so a tenant cannot
 // switch off the expiry of its own stale sessions.
 func registerSessionPruning(app foundation.Application) {
 	r := module.For(app, "access")

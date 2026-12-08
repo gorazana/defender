@@ -2,6 +2,8 @@ package twofactor_test
 
 import (
 	"fmt"
+	"github.com/gorazana/core/contracts/tenancy"
+	"github.com/gorazana/core/kernel/scope"
 	"net/url"
 	"path/filepath"
 	"strings"
@@ -229,9 +231,9 @@ func TestTwoFactor(t *testing.T) {
 	if err := app.MakeArtisan().Call(fmt.Sprintf("tenant:migrate --tenant=%d", tenant)); err != nil {
 		t.Fatal(err)
 	}
-	operations, _ := facades.Resolve[corecontracts.TenantOperations](corecontracts.TenantOperationsBinding)
+	operations, _ := facades.Resolve[tenancy.Tenants](tenancy.TenantsBinding)
 	accounts, _ := facades.Resolve[corecontracts.TenantAccounts](corecontracts.TenantAccountsBinding)
-	scoped, release, err := operations.EnterTenant(t.Context(), tenant)
+	scoped, release, err := operations.Enter(t.Context(), scope.TenantID(tenant))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -241,7 +243,7 @@ func TestTwoFactor(t *testing.T) {
 	release()
 	setPolicy := func(key, value string) {
 		t.Helper()
-		ctx, release, err := operations.EnterTenant(t.Context(), tenant)
+		ctx, release, err := operations.Enter(t.Context(), scope.TenantID(tenant))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -257,7 +259,7 @@ func TestTwoFactor(t *testing.T) {
 	if e := pool.QueryRow("SELECT id FROM member_users WHERE tenant_id = ? AND email = ?", tenant, "member@example.test").Scan(&linksMemberID); e != nil {
 		t.Fatal(e)
 	}
-	linkScope, linkRelease, e := operations.EnterTenant(t.Context(), tenant)
+	linkScope, linkRelease, e := operations.Enter(t.Context(), scope.TenantID(tenant))
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -297,7 +299,7 @@ func TestTwoFactor(t *testing.T) {
 	_, memberCodes, _ := enrol(t, member)
 	// Real bridge -> rotated pending session -> existing Access MFA challenge.
 	// The member is ordinary under required SSO; only an external hold may resume.
-	requiredScope, requiredRelease, e := operations.EnterTenant(t.Context(), tenant)
+	requiredScope, requiredRelease, e := operations.Enter(t.Context(), scope.TenantID(tenant))
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -324,7 +326,7 @@ func TestTwoFactor(t *testing.T) {
 	external.JSON("POST", "/api/login/two-factor", map[string]any{"code": memberCodes[0]}, 200)
 	external.JSON("GET", "/api/me", nil, 200)
 	external.JSON("POST", "/api/login/two-factor", map[string]any{"code": memberCodes[0]}, 401)
-	requiredScope, requiredRelease, e = operations.EnterTenant(t.Context(), tenant)
+	requiredScope, requiredRelease, e = operations.Enter(t.Context(), scope.TenantID(tenant))
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -350,7 +352,7 @@ func TestTwoFactor(t *testing.T) {
 			t.Fatal("missing actionable recovery conflict", reply)
 		}
 	}
-	requiredScope, requiredRelease, e = operations.EnterTenant(t.Context(), tenant)
+	requiredScope, requiredRelease, e = operations.Enter(t.Context(), scope.TenantID(tenant))
 	if e != nil {
 		t.Fatal(e)
 	}

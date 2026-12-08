@@ -4,6 +4,7 @@ import (
 	"time"
 
 	coredatabase "github.com/gorazana/core/database"
+	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/defender/contracts"
 	"github.com/gorazana/defender/database/entities"
 )
@@ -21,11 +22,11 @@ func AccountTokenToDomain(c entities.AccountTokenColumns) contracts.AccountToken
 }
 
 // AccountTokenEntity is the landlord row (tenant 0) or the tenant's row.
-func AccountTokenEntity(tenant uint, c entities.AccountTokenColumns) any {
+func AccountTokenEntity(tenant scope.TenantID, c entities.AccountTokenColumns) any {
 	if tenant == 0 {
 		return &entities.AccountToken{AccountTokenColumns: c}
 	}
-	return &entities.MemberAccountToken{TenantColumn: coredatabase.TenantColumn{TenantID: tenant}, AccountTokenColumns: c}
+	return &entities.MemberAccountToken{Owned: coredatabase.Owned{TenantID: tenant}, AccountTokenColumns: c}
 }
 
 // AccountSessionToColumns maps a newly started session (seen when created).
@@ -47,11 +48,11 @@ func AccountSessionToDomain(c entities.AccountSessionColumns) contracts.AccountS
 }
 
 // AccountSessionEntity is the landlord row (tenant 0) or the tenant's row.
-func AccountSessionEntity(tenant uint, c entities.AccountSessionColumns) any {
+func AccountSessionEntity(tenant scope.TenantID, c entities.AccountSessionColumns) any {
 	if tenant == 0 {
 		return &entities.AccountSession{AccountSessionColumns: c}
 	}
-	return &entities.MemberAccountSession{TenantColumn: coredatabase.TenantColumn{TenantID: tenant}, AccountSessionColumns: c}
+	return &entities.MemberAccountSession{Owned: coredatabase.Owned{TenantID: tenant}, AccountSessionColumns: c}
 }
 
 // TwoFactorToDomain reports two-step verification as enabled only with a

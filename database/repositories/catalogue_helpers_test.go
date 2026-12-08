@@ -7,7 +7,7 @@ import (
 
 // ensureMemberCatalogue syncs test definitions into a tenant's catalogue,
 // each under its owning module, as Catalogue.Sync does.
-func ensureMemberCatalogue(db coredatabase.TenantDB, definitions []coresecurity.Permission) error {
+func ensureMemberCatalogue(db coredatabase.DB, definitions []coresecurity.Permission) error {
 	byOwner := map[string][]coresecurity.Permission{}
 	var owners []string
 	for _, d := range definitions {

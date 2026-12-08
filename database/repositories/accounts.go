@@ -120,8 +120,8 @@ func createInvitedInstallation(ctx context.Context, user *domain.User, grant []s
 func (r *MemberUsers) createInvited(user *domain.User, grant []string, owner bool) error {
 	now := time.Now().UTC()
 	id, err := r.insertID(&entities.MemberUser{}, func(id uint) error {
-		return r.db.Transaction(func(tx coredatabase.TenantDB) error {
-			taken, err := tx.Model(&entities.MemberUser{}).Where("email = ?", user.Email).Exists()
+		return r.transaction(func(tx coredatabase.Tx) error {
+			taken, err := tx.Query().Model(&entities.MemberUser{}).Where("email = ?", user.Email).Exists()
 			if err != nil {
 				return err
 			}
@@ -130,11 +130,11 @@ func (r *MemberUsers) createInvited(user *domain.User, grant []string, owner boo
 			}
 			var permissions []uint
 			if owner {
-				if err := tx.Model(&entities.MemberPermission{}).Pluck("id", &permissions); err != nil {
+				if err := tx.Query().Model(&entities.MemberPermission{}).Pluck("id", &permissions); err != nil {
 					return err
 				}
 			} else if len(grant) > 0 {
-				if err := tx.Model(&entities.MemberPermission{}).WhereIn("name", anyStrings(grant)).Pluck("id", &permissions); err != nil {
+				if err := tx.Query().Model(&entities.MemberPermission{}).WhereIn("name", anyStrings(grant)).Pluck("id", &permissions); err != nil {
 					return err
 				}
 				if len(permissions) != len(grant) {
@@ -143,14 +143,14 @@ func (r *MemberUsers) createInvited(user *domain.User, grant []string, owner boo
 			}
 			account := *user
 			account.ID = id
-			entity := mappers.MemberUserToEntity(tx.TenantID, account, now)
+			entity := mappers.MemberUserToEntity(tx.Tenant(), account, now)
 			if err := tx.Create(&entity); err != nil {
 				return err
 			}
 			if !owner {
 				rows := make([]entities.MemberPermissionUser, 0, len(permissions))
 				for _, permission := range permissions {
-					rows = append(rows, entities.MemberPermissionUser{TenantColumn: coredatabase.TenantColumn{TenantID: tx.TenantID}, PermissionID: permission, UserID: id})
+					rows = append(rows, entities.MemberPermissionUser{Owned: coredatabase.Owned{TenantID: tx.Tenant()}, PermissionID: permission, UserID: id})
 				}
 				return createAll(tx, rows)
 			}
@@ -162,7 +162,7 @@ func (r *MemberUsers) createInvited(user *domain.User, grant []string, owner boo
 				if role, err = tenantID(); err != nil {
 					return err
 				}
-				entity := mappers.MemberRoleToEntity(tx.TenantID, domain.Role{Name: OwnerRole, DisplayName: "Tenant owner", Description: "Every permission of this tenant"}, now)
+				entity := mappers.MemberRoleToEntity(tx.Tenant(), domain.Role{Name: OwnerRole, DisplayName: "Tenant owner", Description: "Every permission of this tenant"}, now)
 				entity.ID = role
 				if err := tx.Create(&entity); err != nil {
 					return err
@@ -171,7 +171,7 @@ func (r *MemberUsers) createInvited(user *domain.User, grant []string, owner boo
 			if err := grantRole(tx, role, permissions); err != nil {
 				return err
 			}
-			return tx.Create(&entities.MemberRoleUser{TenantColumn: coredatabase.TenantColumn{TenantID: tx.TenantID}, RoleID: role, UserID: id})
+			return tx.Create(&entities.MemberRoleUser{Owned: coredatabase.Owned{TenantID: tx.Tenant()}, RoleID: role, UserID: id})
 		})
 	})
 	if err != nil {

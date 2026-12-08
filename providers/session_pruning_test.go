@@ -15,7 +15,7 @@ import (
 	contractsfoundation "github.com/goravel/framework/contracts/foundation"
 	"github.com/goravel/framework/foundation"
 
-	corecontracts "github.com/gorazana/core/contracts"
+	"github.com/gorazana/core/contracts/tenancy"
 	"github.com/gorazana/core/jobs"
 	"github.com/gorazana/core/kernel/errs"
 	"github.com/gorazana/core/kernel/extension"
@@ -78,14 +78,14 @@ func TestSessionPruneKeepsItsExecutionAndInstallationSchedule(t *testing.T) {
 	}
 }
 
-type pruningOperations struct{ corecontracts.TenantOperations }
+type pruningOperations struct{ tenancy.Tenants }
 
 func TestSessionPruneUsesItsApplicationsConfigurationAndOperations(t *testing.T) {
 	one, _ := pruningApp(t, 45)
 	two, _ := pruningApp(t, 180)
 	first, second := &pruningOperations{}, &pruningOperations{}
-	one.Instance(corecontracts.TenantOperationsBinding, first)
-	two.Instance(corecontracts.TenantOperationsBinding, second)
+	one.Instance(tenancy.TenantsBinding, first)
+	two.Instance(tenancy.TenantsBinding, second)
 	for _, test := range []struct {
 		app        *foundation.Application
 		operations *pruningOperations
@@ -118,20 +118,20 @@ func TestSessionPruneRefusesUnavailableDependenciesWithoutLeakingCauses(t *testi
 				app.Instance("core.modules", nil)
 				app.Fresh("core.modules")
 			case "wrong operations":
-				app.Instance(corecontracts.TenantOperationsBinding, "not operations")
+				app.Instance(tenancy.TenantsBinding, "not operations")
 			case "typed nil operations":
-				app.Instance(corecontracts.TenantOperationsBinding, nilOperations)
+				app.Instance(tenancy.TenantsBinding, nilOperations)
 			case "factory failure":
 				want = private
-				app.Bind(corecontracts.TenantOperationsBinding, func(_ contractsfoundation.Application) (any, error) { return nil, private })
+				app.Bind(tenancy.TenantsBinding, func(_ contractsfoundation.Application) (any, error) { return nil, private })
 			case "factory panic":
 				want = private
-				app.Bind(corecontracts.TenantOperationsBinding, func(_ contractsfoundation.Application) (any, error) { panic(private) })
+				app.Bind(tenancy.TenantsBinding, func(_ contractsfoundation.Application) (any, error) { panic(private) })
 			case "config panic":
 				want = wrapped
 				app.Instance(binding.Config, &panicLifetimeConfig{Config: app.MakeConfig(), cause: wrapped})
 				app.Fresh(binding.Config)
-				app.Instance(corecontracts.TenantOperationsBinding, &pruningOperations{})
+				app.Instance(tenancy.TenantsBinding, &pruningOperations{})
 			}
 			err := pruneHandler(t, r)(context.Background(), struct{}{})
 			if err == nil || errs.KindOf(err) != errs.Unavailable || want != nil && !errors.Is(err, want) || strings.Contains(err.Error(), "private") {
@@ -201,11 +201,11 @@ func TestSessionPruneRequiresSuccessfulFinalizationBeforeResolvingDependencies(t
 				configCalls++
 				return nil, errors.New("private config should not be resolved")
 			})
-			app.Bind(corecontracts.TenantOperationsBinding, func(contractsfoundation.Application) (any, error) {
+			app.Bind(tenancy.TenantsBinding, func(contractsfoundation.Application) (any, error) {
 				operationCalls++
 				return nil, errors.New("private operations should not be resolved")
 			})
-			app.Fresh(binding.Config, corecontracts.TenantOperationsBinding)
+			app.Fresh(binding.Config, tenancy.TenantsBinding)
 			err := handle(context.Background(), struct{}{})
 			if err == nil || errs.KindOf(err) != errs.Unavailable || !errs.Is(err, code) || strings.Contains(err.Error(), "private") {
 				t.Fatalf("invalid registry was accepted or exposed: %v", err)

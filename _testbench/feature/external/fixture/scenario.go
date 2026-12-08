@@ -5,6 +5,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/gorazana/core/contracts/tenancy"
+	coredatabase "github.com/gorazana/core/database"
+	"github.com/gorazana/core/kernel/scope"
 	"net/url"
 	"path/filepath"
 	"strings"
@@ -75,7 +78,7 @@ func Run(t *testing.T, dsn string) {
 	}
 	browser := featuretest.New(t, app.MakeRoute(), "localhost")
 	browser.Login("platform@example.test", password)
-	ops, e := facades.Resolve[core.TenantOperations](core.TenantOperationsBinding)
+	ops, e := facades.Resolve[tenancy.Tenants](tenancy.TenantsBinding)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -90,7 +93,7 @@ func Run(t *testing.T, dsn string) {
 		if e := app.MakeArtisan().Call(fmt.Sprintf("tenant:migrate --tenant=%d", tenant)); e != nil {
 			t.Fatal(e)
 		}
-		ctx, release, e := ops.EnterTenant(t.Context(), tenant)
+		ctx, release, e := ops.Enter(t.Context(), scope.TenantID(tenant))
 		if e != nil {
 			t.Fatal(e)
 		}
@@ -363,12 +366,12 @@ func Run(t *testing.T, dsn string) {
 			t.Fatal("duplicate JIT", rows, e)
 		}
 		// MFA never creates the final session until the existing second step succeeds.
-		db, e := facades.TenantDB(ctx)
+		db, e := coredatabase.Scoped(ctx)
 		if e != nil {
 			t.Fatal(e)
 		}
 		now := time.Now().UTC()
-		if _, e = db.Model(&entities.MemberUser{}).Where("id = ?", owner).Update("mfa_enabled_at", now); e != nil {
+		if _, e = db.Query().Model(&entities.MemberUser{}).Where("id = ?", owner).Update("mfa_enabled_at", now); e != nil {
 			t.Fatal(e)
 		}
 		before := sess.logins
@@ -376,7 +379,7 @@ func Run(t *testing.T, dsn string) {
 		if e != nil || !result.PendingMFA || held != owner || sess.logins != before {
 			t.Fatal("MFA bypass", result, e)
 		}
-		if _, e = db.Model(&entities.MemberUser{}).Where("id = ?", owner).Update("mfa_enabled_at", nil); e != nil {
+		if _, e = db.Query().Model(&entities.MemberUser{}).Where("id = ?", owner).Update("mfa_enabled_at", nil); e != nil {
 			t.Fatal(e)
 		}
 		sess.id = owner

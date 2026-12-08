@@ -13,7 +13,7 @@ type AccountAvatar struct{ AccountAvatarColumns }
 func (AccountAvatar) TableName() string { return "account_avatars" }
 
 type MemberAccountAvatar struct {
-	coredatabase.TenantColumn
+	coredatabase.Owned
 	AccountAvatarColumns
 }
 

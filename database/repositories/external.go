@@ -24,16 +24,16 @@ func (ExternalIdentities) Resolve(ctx context.Context, id contracts.VerifiedExte
 	ctx = persistenceContext(ctx)
 	var result contracts.ExternalSignIn
 	if scope.From(ctx).Tenant != 0 {
-		t, e := facades.TenantDB(ctx)
+		t, e := db.Scoped(ctx)
 		if e != nil {
 			return result, e
 		}
-		e = t.Transaction(func(tx db.TenantDB) error {
+		e = t.Transaction(func(tx db.Tx) error {
 			var rows []entities.MemberExternalIdentity
-			if e := tx.Model(&entities.MemberExternalIdentity{}).Where("provider_id = ? AND subject = ?", p.ProviderID, id.Subject).Find(&rows); e != nil {
+			if e := tx.Query().Model(&entities.MemberExternalIdentity{}).Where("provider_id = ? AND subject = ?", p.ProviderID, id.Subject).Find(&rows); e != nil {
 				return e
 			}
-			users, roles, _, _ := memberRepositories(tx)
+			users, roles, _, _ := memberRepositoriesIn(tx)
 			if len(rows) > 0 {
 				u, e := users.FindByID(ctx, rows[0].UserID)
 				if e != nil {
@@ -66,7 +66,7 @@ func (ExternalIdentities) Resolve(ctx context.Context, id contracts.VerifiedExte
 				if len(u.Name) > 200 {
 					return contracts.ErrExternalIdentity
 				}
-				entity := mappers.MemberUserToEntity(tx.TenantID, *u, now)
+				entity := mappers.MemberUserToEntity(tx.Tenant(), *u, now)
 				if e = tx.Create(&entity); e != nil {
 					return e
 				}
@@ -83,7 +83,7 @@ func (ExternalIdentities) Resolve(ctx context.Context, id contracts.VerifiedExte
 			// Email links an account to a provider once; afterwards only the
 			// stable subject does (a recycled address must not add a subject).
 			if !result.Created {
-				n, e := tx.Model(&entities.MemberExternalIdentity{}).Where("provider_id = ? AND user_id = ?", p.ProviderID, u.ID).Count()
+				n, e := tx.Query().Model(&entities.MemberExternalIdentity{}).Where("provider_id = ? AND user_id = ?", p.ProviderID, u.ID).Count()
 				if e != nil {
 					return e
 				}
@@ -91,7 +91,7 @@ func (ExternalIdentities) Resolve(ctx context.Context, id contracts.VerifiedExte
 					return contracts.ErrExternalIdentity
 				}
 			}
-			row := entities.MemberExternalIdentity{TenantColumn: db.TenantColumn{TenantID: tx.TenantID}, ProviderID: p.ProviderID, ProviderLabel: p.ProviderLabel, Subject: id.Subject, UserID: u.ID, CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)}
+			row := entities.MemberExternalIdentity{Owned: db.Owned{TenantID: tx.Tenant()}, ProviderID: p.ProviderID, ProviderLabel: p.ProviderLabel, Subject: id.Subject, UserID: u.ID, CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)}
 			if e = tx.Create(&row); e != nil {
 				return e
 			}
@@ -150,12 +150,12 @@ func (ExternalIdentities) Links(ctx context.Context, user uint) ([]contracts.Ext
 	ctx = persistenceContext(ctx)
 	out := []contracts.ExternalLink{}
 	if scope.From(ctx).Tenant != 0 {
-		t, e := facades.TenantDB(ctx)
+		t, e := db.Scoped(ctx)
 		if e != nil {
 			return nil, e
 		}
 		var rows []entities.MemberExternalIdentity
-		if e = t.Model(&entities.MemberExternalIdentity{}).Where("user_id = ?", user).Order("provider_id, subject").Find(&rows); e != nil {
+		if e = t.Query().Model(&entities.MemberExternalIdentity{}).Where("user_id = ?", user).Order("provider_id, subject").Find(&rows); e != nil {
 			return nil, e
 		}
 		for _, r := range rows {
@@ -177,15 +177,15 @@ func (ExternalIdentities) Policy(ctx context.Context) (contracts.SSOPolicy, erro
 	if scope.From(ctx).Tenant == 0 {
 		return contracts.SSOPolicy{}, nil
 	}
-	t, e := facades.TenantDB(ctx)
+	t, e := db.Scoped(ctx)
 	if e != nil {
 		return contracts.SSOPolicy{}, e
 	}
 	return externalPolicy(t)
 }
-func externalPolicy(t db.TenantDB) (contracts.SSOPolicy, error) {
+func externalPolicy(t db.Tx) (contracts.SSOPolicy, error) {
 	var rows []entities.MemberSSOPolicy
-	if e := t.Model(&entities.MemberSSOPolicy{}).Find(&rows); e != nil {
+	if e := t.Query().Model(&entities.MemberSSOPolicy{}).Find(&rows); e != nil {
 		return contracts.SSOPolicy{}, e
 	}
 	if len(rows) == 0 {
@@ -195,11 +195,11 @@ func externalPolicy(t db.TenantDB) (contracts.SSOPolicy, error) {
 }
 func (ExternalIdentities) SavePolicy(ctx context.Context, p contracts.SSOPolicy) error {
 	ctx = persistenceContext(ctx)
-	t, e := facades.TenantDB(ctx)
+	t, e := db.Scoped(ctx)
 	if e != nil {
 		return e
 	}
-	return t.Transaction(func(tx db.TenantDB) error {
+	return t.Transaction(func(tx db.Tx) error {
 		if err := lockSSOPolicy(tx); err != nil {
 			return err
 		}
@@ -209,13 +209,13 @@ func (ExternalIdentities) SavePolicy(ctx context.Context, p contracts.SSOPolicy)
 			}
 		}
 		var rows []entities.MemberSSOPolicy
-		if e := tx.Model(&entities.MemberSSOPolicy{}).Find(&rows); e != nil {
+		if e := tx.Query().Model(&entities.MemberSSOPolicy{}).Find(&rows); e != nil {
 			return e
 		}
 		if len(rows) == 0 {
 			return contracts.ErrExternalIdentity // lockSSOPolicy must have materialized the row
 		}
-		res, e := tx.Model(&entities.MemberSSOPolicy{}).Where("revision = ?", rows[0].Revision).Update(map[string]any{"required": p.Required, "break_glass_user_id": p.BreakGlassUserID, "revision": rows[0].Revision + 1})
+		res, e := tx.Query().Model(&entities.MemberSSOPolicy{}).Where("revision = ?", rows[0].Revision).Update(map[string]any{"required": p.Required, "break_glass_user_id": p.BreakGlassUserID, "revision": rows[0].Revision + 1})
 		if e != nil {
 			return e
 		}
@@ -235,16 +235,16 @@ func (r ExternalIdentities) PasswordAllowed(ctx context.Context, user uint) erro
 func (ExternalIdentities) Unlink(ctx context.Context, user uint, provider, subject string, protect bool) error {
 	ctx = persistenceContext(ctx)
 	if scope.From(ctx).Tenant != 0 {
-		t, e := facades.TenantDB(ctx)
+		t, e := db.Scoped(ctx)
 		if e != nil {
 			return e
 		}
-		return t.Transaction(func(tx db.TenantDB) error {
+		return t.Transaction(func(tx db.Tx) error {
 			if err := lockSSOPolicy(tx); err != nil {
 				return err
 			}
 			// Acquire an account write lock before counting, serializing two unlink requests.
-			res, e := tx.Model(&entities.MemberUser{}).Where("id = ?", user).Update("id", user)
+			res, e := tx.Query().Model(&entities.MemberUser{}).Where("id = ?", user).Update("id", user)
 			if e != nil {
 				return e
 			}
@@ -256,7 +256,7 @@ func (ExternalIdentities) Unlink(ctx context.Context, user uint, provider, subje
 				return e
 			}
 			if protect || (p.Required && p.BreakGlassUserID != user) {
-				n, e := tx.Model(&entities.MemberExternalIdentity{}).Where("user_id = ?", user).Count()
+				n, e := tx.Query().Model(&entities.MemberExternalIdentity{}).Where("user_id = ?", user).Count()
 				if e != nil {
 					return e
 				}
@@ -264,7 +264,7 @@ func (ExternalIdentities) Unlink(ctx context.Context, user uint, provider, subje
 					return contracts.ErrSSORequired
 				}
 			}
-			res, e = tx.Model(&entities.MemberExternalIdentity{}).Where("user_id = ? AND provider_id = ? AND subject = ?", user, provider, subject).Delete()
+			res, e = tx.Query().Model(&entities.MemberExternalIdentity{}).Where("user_id = ? AND provider_id = ? AND subject = ?", user, provider, subject).Delete()
 			if e != nil {
 				return e
 			}
@@ -281,11 +281,11 @@ func (ExternalIdentities) Erase(ctx context.Context, user uint) error {
 	defer grantsChanged(ctx)
 	ctx = persistenceContext(ctx)
 	if scope.From(ctx).Tenant != 0 {
-		t, e := facades.TenantDB(ctx)
+		t, e := db.Scoped(ctx)
 		if e != nil {
 			return e
 		}
-		_, e = t.Model(&entities.MemberExternalIdentity{}).Where("user_id = ?", user).Delete()
+		_, e = t.Query().Model(&entities.MemberExternalIdentity{}).Where("user_id = ?", user).Delete()
 		return e
 	}
 	_, e := facades.Orm().WithContext(ctx).Query().Model(&entities.ExternalIdentity{}).Where("user_id = ?", user).Delete()
@@ -294,7 +294,7 @@ func (ExternalIdentities) Erase(ctx context.Context, user uint) error {
 
 // A required policy's recovery administrator cannot be removed, deactivated,
 // or stripped of the explicit SSO-management grant through Access administration.
-func preserveBreakGlass(tx db.TenantDB) error {
+func preserveBreakGlass(tx db.Tx) error {
 	p, e := externalPolicy(tx)
 	if e != nil {
 		return e
@@ -304,11 +304,11 @@ func preserveBreakGlass(tx db.TenantDB) error {
 	}
 	return validBreakGlass(tx, p.BreakGlassUserID)
 }
-func validBreakGlass(tx db.TenantDB, id uint) error {
+func validBreakGlass(tx db.Tx, id uint) error {
 	if id == 0 {
 		return contracts.ErrSSORequired
 	}
-	users, _, _, checker := memberRepositories(tx)
+	users, _, _, checker := memberRepositoriesIn(tx)
 	user, e := users.FindByID(tx.Context(), id)
 	if errors.Is(e, contracts.ErrUserNotFound) {
 		return contracts.ErrSSORequired
@@ -334,13 +334,13 @@ func validBreakGlass(tx db.TenantDB, id uint) error {
 // inserts wait for each other on PostgreSQL (and SQLite serializes writes).
 // ORM lacks an insert-ignore operation, so this scoped statement uses ORM Exec.
 // The harmless row update locks existing rows too, including on SQLite.
-func lockSSOPolicy(tx db.TenantDB) error {
-	if tx.TenantID == 0 {
+func lockSSOPolicy(tx db.Tx) error {
+	if tx.Tenant() == 0 {
 		return contracts.ErrExternalIdentity
 	}
-	if _, e := tx.Exec("INSERT INTO "+tx.Name("member_sso_policy")+" (tenant_id, required, break_glass_user_id, revision) VALUES (?, ?, ?, ?) ON CONFLICT (tenant_id) DO NOTHING", tx.TenantID, false, 0, 0); e != nil {
+	if _, e := tx.Exec("INSERT INTO "+tx.Name("member_sso_policy")+" (tenant_id, required, break_glass_user_id, revision) VALUES (?, ?, ?, ?) ON CONFLICT (tenant_id) DO NOTHING", tx.Tenant(), false, 0, 0); e != nil {
 		return e
 	}
-	_, e := tx.Model(&entities.MemberSSOPolicy{}).Update("tenant_id", tx.TenantID)
+	_, e := tx.Query().Model(&entities.MemberSSOPolicy{}).Update("tenant_id", tx.Tenant())
 	return e
 }

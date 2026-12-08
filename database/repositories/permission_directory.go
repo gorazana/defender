@@ -21,7 +21,7 @@ func (PermissionDirectory) Installed(ctx context.Context) ([]coresecurity.Permis
 		return nil, err
 	}
 	var rows []entities.MemberPermission
-	if err := checker.db.Model(&entities.MemberPermission{}).Order("name").Find(&rows); err != nil {
+	if err := checker.db.Query().Model(&entities.MemberPermission{}).Order("name").Find(&rows); err != nil {
 		return nil, err
 	}
 	out := make([]coresecurity.Permission, 0, len(rows))

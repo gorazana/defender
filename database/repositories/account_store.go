@@ -18,7 +18,7 @@ import (
 )
 
 // AccountStore keeps account tokens and the session index in the realm of
-// the context: the tenant's member_account_* tables through core TenantDB
+// the context: the tenant's member_account_* tables through core database.Scoped
 // (every statement constrained by tenant_id) or the landlord's account_*
 // tables through the ORM facade.
 type AccountStore struct{}
@@ -31,7 +31,8 @@ var (
 // accountRealm is one operation's ORM for the realm of the context.
 type accountRealm struct {
 	scoped   bool
-	tenant   coredatabase.TenantDB
+	tenant   coredatabase.Tx
+	db       coredatabase.DB // nil inside a transaction
 	orm      contractsorm.Orm
 	landlord contractsorm.Query
 }
@@ -39,33 +40,33 @@ type accountRealm struct {
 func (s AccountStore) realm(ctx context.Context) (accountRealm, error) {
 	ctx = persistenceContext(ctx)
 	if scope.From(ctx).Tenant != 0 {
-		t, err := facades.TenantDB(ctx)
+		t, err := coredatabase.Scoped(ctx)
 		if err != nil {
 			return accountRealm{}, err
 		}
-		return accountRealm{scoped: true, tenant: t}, nil
+		return accountRealm{scoped: true, tenant: t, db: t}, nil
 	}
 	orm := facades.Orm().WithContext(ctx)
 	return accountRealm{orm: orm, landlord: orm.Query()}, nil
 }
 
-func (r accountRealm) tenantID() uint {
+func (r accountRealm) tenantID() scope.TenantID {
 	if r.scoped {
-		return r.tenant.TenantID
+		return r.tenant.Tenant()
 	}
 	return 0
 }
 
 func (r accountRealm) tokens() contractsorm.Query {
 	if r.scoped {
-		return r.tenant.Model(&entities.MemberAccountToken{})
+		return r.tenant.Query().Model(&entities.MemberAccountToken{})
 	}
 	return r.landlord.Model(&entities.AccountToken{})
 }
 
 func (r accountRealm) sessions() contractsorm.Query {
 	if r.scoped {
-		return r.tenant.Model(&entities.MemberAccountSession{})
+		return r.tenant.Query().Model(&entities.MemberAccountSession{})
 	}
 	return r.landlord.Model(&entities.AccountSession{})
 }
@@ -88,7 +89,10 @@ func (r accountRealm) create(entity any) error {
 
 func (r accountRealm) transaction(fn func(accountRealm) error) error {
 	if r.scoped {
-		return r.tenant.Transaction(func(tx coredatabase.TenantDB) error {
+		if r.db == nil {
+			return fn(r)
+		}
+		return r.db.Transaction(func(tx coredatabase.Tx) error {
 			return fn(accountRealm{scoped: true, tenant: tx})
 		})
 	}

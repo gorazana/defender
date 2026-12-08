@@ -7,21 +7,31 @@ import (
 	"errors"
 
 	coredatabase "github.com/gorazana/core/database"
-	"github.com/gorazana/core/facades"
-	"github.com/gorazana/core/requestcontext"
+	"github.com/gorazana/core/kernel/errs"
+	"github.com/gorazana/core/kernel/scope"
 )
 
-// memberDatabase is one tenant's ORM (core TenantDB): every query is
+// memberDatabase is one tenant's ORM (core database.Scoped): every query is
 // constrained to the tenant in scope and every written row is stamped for it.
 type memberDatabase struct {
-	db coredatabase.TenantDB
+	db   coredatabase.Tx
+	root coredatabase.DB // nil when db is one transaction already
+}
+
+// transaction runs fn in a transaction on the store, or in the transaction
+// db already is.
+func (s *memberDatabase) transaction(fn func(tx coredatabase.Tx) error) error {
+	if s.root == nil {
+		return fn(s.db)
+	}
+	return s.root.Transaction(fn)
 }
 
 // NewMemberRepositories creates request-scoped adapters on the tenant in ctx.
 // The caller retains the resolver operation lock until the final repository
 // operation completes.
 func NewMemberRepositories(ctx context.Context) (*MemberUsers, *MemberRoles, *MemberPermissions, *MemberAuthorization, error) {
-	db, err := facades.TenantDB(persistenceContext(ctx))
+	db, err := coredatabase.Scoped(persistenceContext(ctx))
 	if err != nil {
 		return nil, nil, nil, nil, err
 	}
@@ -29,14 +39,22 @@ func NewMemberRepositories(ctx context.Context) (*MemberUsers, *MemberRoles, *Me
 	return users, roles, permissions, checker, nil
 }
 
-func memberRepositories(db coredatabase.TenantDB) (*MemberUsers, *MemberRoles, *MemberPermissions, *MemberAuthorization) {
-	s := &memberDatabase{db: db}
+func memberRepositories(db coredatabase.DB) (*MemberUsers, *MemberRoles, *MemberPermissions, *MemberAuthorization) {
+	return repositoriesOn(&memberDatabase{db: db, root: db})
+}
+
+// memberRepositoriesIn creates the adapters on one open transaction.
+func memberRepositoriesIn(tx coredatabase.Tx) (*MemberUsers, *MemberRoles, *MemberPermissions, *MemberAuthorization) {
+	return repositoriesOn(&memberDatabase{db: tx})
+}
+
+func repositoriesOn(s *memberDatabase) (*MemberUsers, *MemberRoles, *MemberPermissions, *MemberAuthorization) {
 	return &MemberUsers{s}, &MemberRoles{s}, &MemberPermissions{s}, &MemberAuthorization{s}
 }
 
 // createAll inserts tenant rows (Create checks each is stamped for the
 // tenant in scope); nothing is written for no rows.
-func createAll[T coredatabase.TenantOwned](t coredatabase.TenantDB, rows []T) error {
+func createAll[T ownedRow](t coredatabase.Tx, rows []T) error {
 	if len(rows) == 0 {
 		return nil
 	}
@@ -72,14 +90,14 @@ func memberUnique(ids []uint) []uint {
 }
 
 // exists reports whether the tenant holds the row of model with id.
-func exists(t coredatabase.TenantDB, model coredatabase.TenantOwned, id uint) (bool, error) {
-	n, err := t.Model(model).Where("id = ?", id).Count()
+func exists(t coredatabase.Tx, model ownedRow, id uint) (bool, error) {
+	n, err := t.Query().Model(model).Where("id = ?", id).Count()
 	return n == 1, err
 }
 
 // insertID retries a cryptographic ID collision using a fresh transaction; a
 // plain INSERT can never replace an existing account or role on collision.
-func (s *memberDatabase) insertID(model coredatabase.TenantOwned, insert func(uint) error) (uint, error) {
+func (s *memberDatabase) insertID(model ownedRow, insert func(uint) error) (uint, error) {
 	for attempt := 0; attempt < 5; attempt++ {
 		id, err := tenantID()
 		if err != nil {
@@ -95,17 +113,33 @@ func (s *memberDatabase) insertID(model coredatabase.TenantOwned, insert func(ui
 	return 0, errors.New("could not allocate a unique tenant identity")
 }
 
-// on rebinds the request's handle to one call's context (MAINT-008): a
+// on reopens the tenant's store with one call's context (MAINT-008): a
 // shorter deadline or an earlier cancellation applies, while the tenant
-// stays the one the repositories were created for (a context with another
-// or no tenant scope is refused).
+// stays the one the repositories were created for. A context without a
+// tenant is refused by database.Scoped; one of another tenant is refused
+// here (access.store.scope_changed) instead of switching tenant.
 func (s *memberDatabase) on(ctx context.Context) (*memberDatabase, error) {
-	db, err := s.db.WithContext(requestcontext.Detach(persistenceContext(ctx)))
+	ctx = persistenceContext(ctx)
+	if tenant := scope.From(ctx).Tenant; tenant != 0 && tenant != s.db.Tenant() {
+		return nil, ErrScopeChanged
+	}
+	if s.root == nil {
+		// Inside a transaction the transaction's context governs.
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		return s, nil
+	}
+	db, err := coredatabase.Scoped(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return &memberDatabase{db: db}, nil
+	return &memberDatabase{db: db, root: db}, nil
 }
+
+// ErrScopeChanged refuses a per-call context of another tenant than the one
+// the repositories were opened for.
+var ErrScopeChanged = errs.New(errs.Forbidden, "access.store.scope_changed", "core.errors.forbidden")
 
 func (r *MemberUsers) at(ctx context.Context) (*MemberUsers, error) {
 	s, err := r.on(ctx)
@@ -138,3 +172,6 @@ func (a *MemberAuthorization) at(ctx context.Context) (*MemberAuthorization, err
 	}
 	return &MemberAuthorization{s}, nil
 }
+
+// ownedRow is a scoped entity: it embeds core database.Owned.
+type ownedRow interface{ OwnerTenant() scope.TenantID }

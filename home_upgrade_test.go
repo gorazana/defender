@@ -44,6 +44,9 @@ func homeUpgradeStore(t *testing.T, prefix string, coreOwner string) (*sql.DB, m
 	o := frameworkorm.NewOrm(context.Background(), nil, cfg.Connection, cfg, q, nil, nil, nil, nil, nil)
 	app := fakes.App(t)
 	app.Instance(binding.Orm, o)
+	// fakes.App's tenancy.stores places every tenant on "default", without
+	// a prefix; database.Scoped checks the connection is registered.
+	app.MakeConfig().Add("database.connections.default", map[string]any{"driver": "sqlite", "database": filename})
 	previous := frameworkfoundation.App
 	frameworkfoundation.App = app
 	t.Cleanup(func() { frameworkfoundation.App = previous })

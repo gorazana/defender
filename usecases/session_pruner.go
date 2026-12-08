@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"time"
 
-	corecontracts "github.com/gorazana/core/contracts"
+	"github.com/gorazana/core/contracts/tenancy"
+	"github.com/gorazana/core/kernel/errs"
+	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/defender/contracts"
 )
 
@@ -23,6 +25,8 @@ const SessionTouchInterval = time.Minute
 const (
 	SessionPruneBatch      = 500
 	SessionPruneMaxBatches = 200
+	// SessionPruneTenantPage is how many tenant ids one After call lists.
+	SessionPruneTenantPage = 100
 )
 
 // SessionPruneResult counts what one run changed.
@@ -38,11 +42,11 @@ type SessionPruneResult struct {
 
 // SessionPruner ends idle entries of the session index and deletes ended
 // ones past the retention, on the platform and in every tenant. Each tenant
-// is entered through TenantOperations, which acquires its operation lock
+// is entered through tenancy.Tenants.Enter, which takes its operation lock
 // and installs its scope.Scope; the store works in the realm of the context.
 type SessionPruner struct {
 	Store   contracts.SessionHousekeeping
-	Tenants corecontracts.TenantOperations // optional: platform only without it
+	Tenants tenancy.Tenants // optional: platform only without it
 	// Idle is the session lifetime: an open entry not seen for longer has
 	// no live browser session behind it.
 	Idle time.Duration
@@ -79,28 +83,31 @@ func (p SessionPruner) Prune(ctx context.Context) (SessionPruneResult, error) {
 	if p.Tenants == nil {
 		return result, nil
 	}
-	ids, err := p.Tenants.Tenants(ctx)
-	if err != nil {
-		return result, err
-	}
-	if err := ctx.Err(); err != nil {
-		return result, err
-	}
 	var failed []error
-	for _, id := range ids {
-		if err := ctx.Err(); err != nil {
+	for after := scope.TenantID(0); ; {
+		ids, err := p.Tenants.After(ctx, after, SessionPruneTenantPage)
+		if err != nil {
 			return result, err
 		}
-		err := p.tenant(ctx, id, now, &result)
-		if errors.Is(err, corecontracts.ErrTenantUnavailable) {
-			result.Skipped++
-			continue
+		for _, id := range ids {
+			if err := ctx.Err(); err != nil {
+				return result, err
+			}
+			err := p.tenant(ctx, id, now, &result)
+			if skipped(err) {
+				result.Skipped++
+				continue
+			}
+			if err != nil {
+				failed = append(failed, fmt.Errorf("tenant %d: %w", id, err))
+				continue
+			}
+			result.Tenants++
 		}
-		if err != nil {
-			failed = append(failed, fmt.Errorf("tenant %d: %w", id, err))
-			continue
+		if len(ids) < SessionPruneTenantPage {
+			break
 		}
-		result.Tenants++
+		after = ids[len(ids)-1]
 	}
 	// One tenant's failure does not hold back the others; the run fails
 	// afterwards so the job retries (every step is idempotent).
@@ -109,13 +116,28 @@ func (p SessionPruner) Prune(ctx context.Context) (SessionPruneResult, error) {
 
 // tenant prunes one tenant inside its operation; the release is deferred
 // so the operation lock is returned on every path, a panic included.
-func (p SessionPruner) tenant(ctx context.Context, id uint, now time.Time, result *SessionPruneResult) error {
-	scoped, release, err := p.Tenants.EnterTenant(ctx, id)
+func (p SessionPruner) tenant(ctx context.Context, id scope.TenantID, now time.Time, result *SessionPruneResult) error {
+	scoped, release, err := p.Tenants.Enter(ctx, id)
 	if err != nil {
 		return err
 	}
 	defer release()
 	return p.realm(scoped, now, result)
+}
+
+// skipped reports a tenant Enter refused for now: suspended or outside its
+// licence (Forbidden), moving or restoring (Unavailable), or deleted since
+// the walk listed it (NotFound). It waits for the next run.
+func skipped(err error) bool {
+	var typed *errs.Error
+	if !errors.As(err, &typed) {
+		return false
+	}
+	switch typed.Kind {
+	case errs.Forbidden, errs.Unavailable, errs.NotFound:
+		return true
+	}
+	return false
 }
 
 // realm prunes the session index of the realm in ctx.

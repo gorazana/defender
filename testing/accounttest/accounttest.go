@@ -19,6 +19,7 @@ import (
 
 	corecontracts "github.com/gorazana/core/contracts"
 	coresecurity "github.com/gorazana/core/contracts/security"
+	"github.com/gorazana/core/contracts/tenancy"
 	"github.com/gorazana/core/http/featuretest"
 	"github.com/gorazana/core/kernel/scope"
 )
@@ -52,17 +53,18 @@ func Owner(t *testing.T, app foundation.Application, tenant scope.TenantID, host
 	return Accept(t, app, host, email, password)
 }
 
-// enter puts tenant in scope through the tenant operations Tenancy binds,
-// holding its operation lock; without Tenancy only the scope is set.
+// enter puts tenant in scope through tenancy.Tenants.Enter (Tenancy's,
+// holding its operation lock, or core's default); without a tenancy.tenants
+// binding only the scope is set.
 func enter(t *testing.T, app foundation.Application, tenant scope.TenantID) (context.Context, func()) {
 	t.Helper()
 	ctx := t.Context()
-	value, err := app.Make(corecontracts.TenantOperationsBinding)
-	operations, ok := value.(corecontracts.TenantOperations)
+	value, err := app.Make(tenancy.TenantsBinding)
+	tenants, ok := value.(tenancy.Tenants)
 	if err != nil || !ok || tenant == 0 {
 		return scope.WithTenant(ctx, tenant), func() {}
 	}
-	scoped, release, err := operations.EnterTenant(ctx, uint(tenant))
+	scoped, release, err := tenants.Enter(ctx, tenant)
 	if err != nil {
 		t.Fatalf("accounttest: enter tenant %d: %v", tenant, err)
 	}

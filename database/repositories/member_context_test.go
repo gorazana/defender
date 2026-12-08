@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	coredatabase "github.com/gorazana/core/database"
+	"github.com/gorazana/core/kernel/errs"
 	"github.com/gorazana/defender/contracts"
 	"github.com/gorazana/defender/domain"
 )
@@ -58,10 +58,10 @@ func TestMemberRepositoriesHonourPerCallContext(t *testing.T) {
 		if err := call(expired); !errors.Is(err, context.DeadlineExceeded) {
 			t.Errorf("%s ignored an expired call deadline: %v", name, err)
 		}
-		if err := call(other); !errors.Is(err, coredatabase.ErrScopeChanged) {
+		if err := call(other); !errors.Is(err, ErrScopeChanged) {
 			t.Errorf("%s accepted another tenant's context: %v", name, err)
 		}
-		if err := call(context.Background()); !errors.Is(err, coredatabase.ErrScopeChanged) {
+		if err := call(context.Background()); !errs.Is(err, "core.scope.tenant_required") {
 			t.Errorf("%s accepted a context without a tenant scope: %v", name, err)
 		}
 	}

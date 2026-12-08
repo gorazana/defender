@@ -24,8 +24,8 @@ import (
 	gormio "gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
-	corecontracts "github.com/gorazana/core/contracts"
-	"github.com/gorazana/core/kernel/scope"
+	"github.com/gorazana/core/contracts/tenancy"
+	tenancyfake "github.com/gorazana/core/contracts/tenancy/fake"
 )
 
 // Store is one test database.
@@ -123,6 +123,20 @@ func Open(t *testing.T, bound map[string]any) *Store {
 	_ = db.Callback().Raw().Before("gorm:raw").Register("storetest:down", down)
 	_ = db.Callback().Row().Before("gorm:row").Register("storetest:down", down)
 
+	Install(t, db, bound)
+	return s
+}
+
+// Connection is the database connection every tenant's store is on.
+const Connection = "shared"
+
+// Install installs, for the rest of the test, an application whose ORM
+// opens db, whose tenancy.stores places every tenant on db (connection
+// Connection, registered in database.connections) and whose config answers
+// app.key and app.name. Bindings named in bound are resolved to their
+// values; every other Make fails as an unbound key.
+func Install(t *testing.T, db *gormio.DB, bound map[string]any) {
+	t.Helper()
 	config := configmock.NewConfig(t)
 	if env, ok := bound[Env].(string); ok {
 		config.EXPECT().GetString("app.env").Return(env).Maybe()
@@ -135,11 +149,14 @@ func Open(t *testing.T, bound map[string]any) *Store {
 	config.EXPECT().GetBool(mock.Anything).Return(false).Maybe()
 	config.EXPECT().GetInt(mock.Anything).Return(0).Maybe()
 	config.EXPECT().GetInt(mock.Anything, mock.Anything).Return(0).Maybe()
+	config.EXPECT().Get("database.connections." + Connection).Return(map[string]any{"driver": "sqlite"}).Maybe()
 	config.EXPECT().Get(mock.Anything).Return(nil).Maybe()
 	app := foundationmock.NewApplication(t)
 	app.EXPECT().MakeOrm().Return(orm{db: db}).Maybe()
 	app.EXPECT().MakeConfig().Return(config).Maybe()
-	app.EXPECT().Make(corecontracts.TenantDatabaseProviderBinding).Return(tenantDatabases{}, nil).Maybe()
+	if _, ok := bound[tenancy.StoresBinding]; !ok {
+		app.EXPECT().Make(tenancy.StoresBinding).Return(tenancyfake.NewStores(tenancy.Store{Connection: Connection}), nil).Maybe()
+	}
 	for key, value := range bound {
 		app.EXPECT().Make(key).Return(value, nil).Maybe()
 	}
@@ -147,7 +164,6 @@ func Open(t *testing.T, bound map[string]any) *Store {
 	previous := foundation.App
 	foundation.App = app
 	t.Cleanup(func() { foundation.App = previous })
-	return s
 }
 
 // grammar is SQLite's grammar without the application JSON service.
@@ -188,11 +204,4 @@ func (o orm) Transaction(fn func(contractsorm.Query) error) error {
 		return err
 	}
 	return tx.Commit()
-}
-
-// tenantDatabases places every tenant on the test file.
-type tenantDatabases struct{}
-
-func (tenantDatabases) TenantDatabase(ctx context.Context) (corecontracts.TenantDatabase, error) {
-	return corecontracts.TenantDatabase{Driver: "sqlite", TenantID: uint(scope.From(ctx).Tenant), Connection: "shared"}, nil
 }

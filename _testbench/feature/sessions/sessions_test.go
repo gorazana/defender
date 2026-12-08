@@ -2,6 +2,8 @@ package sessions_test
 
 import (
 	"fmt"
+	"github.com/gorazana/core/contracts/tenancy"
+	"github.com/gorazana/core/kernel/scope"
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
@@ -175,9 +177,9 @@ func TestSessionsAndInvitations(t *testing.T) {
 	if err := app.MakeArtisan().Call(fmt.Sprintf("tenant:migrate --tenant=%d", tenant)); err != nil {
 		t.Fatal(err)
 	}
-	operations, _ := facades.Resolve[corecontracts.TenantOperations](corecontracts.TenantOperationsBinding)
+	operations, _ := facades.Resolve[tenancy.Tenants](tenancy.TenantsBinding)
 	accounts, _ := facades.Resolve[corecontracts.TenantAccounts](corecontracts.TenantAccountsBinding)
-	scoped, release, err := operations.EnterTenant(t.Context(), tenant)
+	scoped, release, err := operations.Enter(t.Context(), scope.TenantID(tenant))
 	if err != nil {
 		t.Fatal(err)
 	}

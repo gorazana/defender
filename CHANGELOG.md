@@ -46,6 +46,15 @@
 
 ### Breaking
 
+- Step 15 (ADR-23 R45, R47, R60): tenant repositories open the store through
+  core's `database.Scoped`; scoped entities embed `database.Owned`
+  (`TenantID` is `scope.TenantID`, so the `mappers` take a `scope.TenantID`).
+  `usecases.SessionPruner.Tenants` is a `tenancy.Tenants` (walks `After`,
+  enters with `Enter`). The manifest's optional `tenancy.database` and
+  `tenancy.operations` are now `tenancy.stores` and `tenancy.tenants`;
+  `tenancy.urls` is read through Defender's own consumer interface.
+  `internal/storetest.Install` places every tenant on the test file through
+  the `tenancy.stores` fake.
 - Removed `security.current_identity`, `security.permission_checker`,
   `security.tenant_accounts`, `security.tenant_permissions` and
   `security.landlord_accounts`, with `security.SupportChecker`,

@@ -8,6 +8,9 @@ import (
 	"errors"
 	"fmt"
 	coresecurity "github.com/gorazana/core/contracts/security"
+	"github.com/gorazana/core/contracts/tenancy"
+	coredatabase "github.com/gorazana/core/database"
+	"github.com/gorazana/core/kernel/scope"
 	"path/filepath"
 	"testing"
 	"time"
@@ -89,7 +92,7 @@ func TestPrunePermissionsRemovesOneModuleOnly(t *testing.T) {
 	// and granted to its owner role and directly to its owner.
 	browser := featuretest.New(t, app.MakeRoute(), "localhost")
 	browser.Login("platform@example.test", password)
-	operations, err := facades.Resolve[core.TenantOperations](core.TenantOperationsBinding)
+	operations, err := facades.Resolve[tenancy.Tenants](tenancy.TenantsBinding)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +105,7 @@ func TestPrunePermissionsRemovesOneModuleOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	enter := func(tenant uint) (context.Context, func()) {
-		scoped, release, err := operations.EnterTenant(ctx, tenant)
+		scoped, release, err := operations.Enter(ctx, scope.TenantID(tenant))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -125,12 +128,12 @@ func TestPrunePermissionsRemovesOneModuleOnly(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		db, err := facades.TenantDB(scoped)
+		db, err := coredatabase.Scoped(scoped)
 		if err != nil {
 			t.Fatal(err)
 		}
 		var installed []entities.MemberPermission
-		if err := db.Model(&entities.MemberPermission{}).Where("module IN ?", []string{"ledger", "journal"}).Find(&installed); err != nil || len(installed) != 3 {
+		if err := db.Query().Model(&entities.MemberPermission{}).Where("module IN ?", []string{"ledger", "journal"}).Find(&installed); err != nil || len(installed) != 3 {
 			t.Fatalf("installed tenant permissions = %d, %v", len(installed), err)
 		}
 		for _, permission := range installed {
@@ -301,12 +304,12 @@ func tenantCounts(t *testing.T, enter func(uint) (context.Context, func()), tena
 	t.Helper()
 	scoped, release := enter(tenant)
 	defer release()
-	db, err := facades.TenantDB(scoped)
+	db, err := coredatabase.Scoped(scoped)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var permissions []entities.MemberPermission
-	if err := db.Model(&entities.MemberPermission{}).Find(&permissions); err != nil {
+	if err := db.Query().Model(&entities.MemberPermission{}).Find(&permissions); err != nil {
 		t.Fatal(err)
 	}
 	out := map[string]counts{}
@@ -315,11 +318,11 @@ func tenantCounts(t *testing.T, enter func(uint) (context.Context, func()), tena
 		known = append(known, permission.ID)
 		value := out[permission.Module]
 		value.permissions++
-		roles, err := db.Model(&entities.MemberPermissionRole{}).Where("permission_id = ?", permission.ID).Count()
+		roles, err := db.Query().Model(&entities.MemberPermissionRole{}).Where("permission_id = ?", permission.ID).Count()
 		if err != nil {
 			t.Fatal(err)
 		}
-		users, err := db.Model(&entities.MemberPermissionUser{}).Where("permission_id = ?", permission.ID).Count()
+		users, err := db.Query().Model(&entities.MemberPermissionUser{}).Where("permission_id = ?", permission.ID).Count()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -328,7 +331,7 @@ func tenantCounts(t *testing.T, enter func(uint) (context.Context, func()), tena
 		out[permission.Module] = value
 	}
 	for _, grant := range []any{&entities.MemberPermissionRole{}, &entities.MemberPermissionUser{}} {
-		orphans, err := db.Model(grant.(interface{ OwnerTenant() uint })).Where("permission_id NOT IN ?", known).Count()
+		orphans, err := db.Query().Model(grant.(interface{ OwnerTenant() scope.TenantID })).Where("permission_id NOT IN ?", known).Count()
 		if err != nil || orphans != 0 {
 			t.Fatalf("organisation %d has %d orphaned grants: %v", tenant, orphans, err)
 		}

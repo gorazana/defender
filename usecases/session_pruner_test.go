@@ -7,7 +7,8 @@ import (
 	"testing"
 	"time"
 
-	corecontracts "github.com/gorazana/core/contracts"
+	"github.com/gorazana/core/contracts/tenancy"
+	"github.com/gorazana/core/kernel/errs"
 	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/defender/contracts"
 	"github.com/gorazana/defender/usecases"
@@ -65,18 +66,32 @@ func (m *memorySessions) PurgeEnded(ctx context.Context, endedBefore time.Time, 
 }
 
 // fakeOperations enters tenants like Tenancy: it holds a lock per tenant
-// until release, installs the scope, and refuses unavailable tenants.
+// until release, installs the scope, and refuses unavailable tenants. Only
+// After and Enter of tenancy.Tenants are used by the pruner.
 type fakeOperations struct {
+	tenancy.Tenants
 	ids         []uint
 	unavailable uint
 	held        map[uint]bool
 	entered     []uint
+	pages       int
 }
 
-func (f *fakeOperations) Tenants(context.Context) ([]uint, error) { return f.ids, nil }
-func (f *fakeOperations) EnterTenant(ctx context.Context, id uint) (context.Context, func(), error) {
+func (f *fakeOperations) After(_ context.Context, after scope.TenantID, limit int) ([]scope.TenantID, error) {
+	f.pages++
+	var out []scope.TenantID
+	for _, id := range f.ids {
+		if scope.TenantID(id) > after && len(out) < limit {
+			out = append(out, scope.TenantID(id))
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeOperations) Enter(ctx context.Context, tenant scope.TenantID) (context.Context, func(), error) {
+	id := uint(tenant)
 	if id == f.unavailable {
-		return nil, nil, corecontracts.ErrTenantUnavailable
+		return nil, nil, errs.New(errs.Forbidden, "tenancy.tenant.suspended", "core.errors.forbidden")
 	}
 	if f.held[id] {
 		return nil, nil, errors.New("lock already held")
@@ -284,5 +299,24 @@ func TestSessionPrunerReleasesTheTenantLockOnPanic(t *testing.T) {
 	}()
 	if operations.held[7] {
 		t.Fatal("tenant 7's operation lock is still held after the panic")
+	}
+}
+
+// The pruner walks every tenant in pages of tenancy.Tenants.After, each
+// once, ascending.
+func TestSessionPrunerWalksEveryTenantPage(t *testing.T) {
+	store := &memorySessions{realms: map[uint][]contracts.AccountSession{}}
+	var ids []uint
+	for id := uint(1); id <= usecases.SessionPruneTenantPage*2+5; id++ {
+		ids = append(ids, id)
+	}
+	operations := &fakeOperations{ids: ids, held: map[uint]bool{}}
+	pruner := usecases.SessionPruner{Store: store, Tenants: operations, Idle: time.Hour, Now: func() time.Time { return pruneNow }}
+	result, err := pruner.Prune(context.Background())
+	if err != nil || result.Tenants != len(ids) || operations.pages != 3 {
+		t.Fatalf("result = %+v, %v, pages %d", result, err, operations.pages)
+	}
+	if !slices.Equal(operations.entered, ids) {
+		t.Fatalf("entered %v", operations.entered)
 	}
 }

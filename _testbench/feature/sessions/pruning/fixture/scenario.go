@@ -5,6 +5,8 @@ package fixture
 import (
 	"context"
 	"fmt"
+	"github.com/gorazana/core/contracts/tenancy"
+	"github.com/gorazana/core/kernel/scope"
 	"net/url"
 	"path/filepath"
 	"slices"
@@ -66,7 +68,7 @@ func Configure(t *testing.T, dsn string) {
 type World struct {
 	App        foundation.Application
 	Browser    *featuretest.Client
-	Operations corecontracts.TenantOperations
+	Operations tenancy.Tenants
 	Platform   uint
 	Tenants    [2]uint
 	Owners     [2]uint
@@ -88,7 +90,7 @@ func Boot(t *testing.T) World {
 		t.Fatal("platform account", platform, err)
 	}
 	w.Platform = platform[0]
-	operations, err := facades.Resolve[corecontracts.TenantOperations](corecontracts.TenantOperationsBinding)
+	operations, err := facades.Resolve[tenancy.Tenants](tenancy.TenantsBinding)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +116,7 @@ func Boot(t *testing.T) World {
 // InTenant runs fn inside the tenant's operation lock and scope.
 func (w World) InTenant(t *testing.T, tenant uint, fn func(ctx context.Context)) {
 	t.Helper()
-	ctx, release, err := w.Operations.EnterTenant(t.Context(), tenant)
+	ctx, release, err := w.Operations.Enter(t.Context(), scope.TenantID(tenant))
 	if err != nil {
 		t.Fatal(err)
 	}

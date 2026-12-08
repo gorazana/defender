@@ -225,8 +225,8 @@ Account storage and the `access.*` permission catalogue remain owned by Defender
   `tenant` guard. Guard session keys include the tenant ID, and identity reads
   check that the user still exists in that store. Tenant sessions and
   landlord accounts never stand in for each other.
-- Tenant repositories use `facades.TenantDB(ctx)`; every query and grant join
-  is constrained by `tenant_id`. Tenant migrations register their table
+- Tenant repositories use core's `database.Scoped(ctx)` (entities embed
+  `database.Owned`); every query and grant join is constrained by `tenant_id`. Tenant migrations register their table
   definitions with the provider.
 - Pivot tables have composite primary keys and cascading foreign keys.
 - The landlord users migration (`20261106210000_create_access_users_table`)
@@ -476,9 +476,9 @@ Jobs schedules page can change it. Each run:
 - deletes entries that ended more than 90 days ago
   (`usecases.SessionRetention`);
 - covers the platform and every tenant. `usecases.SessionPruner` enters each
-  tenant through `TenantOperations` (operation lock and `scope.Scope`), skips a
-  tenant that is unavailable (suspended, outside its licence or busy with a
-  database operation) until the next run, and fails the run for one tenant's
+  tenant through `tenancy.Tenants.Enter` (operation lock and `scope.Scope`),
+  walking `After` in pages of 100, skips a tenant that is unavailable
+  (suspended, outside its licence, moving or deleted) until the next run, and fails the run for one tenant's
   error only after the others are done;
 - touches at most 500 entries per statement (IDs read first, so the update or
   delete is bounded on SQLite and PostgreSQL) and at most 200 batches per step

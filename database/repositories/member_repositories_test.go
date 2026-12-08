@@ -10,9 +10,6 @@ import (
 
 	coresecurity "github.com/gorazana/core/contracts/security"
 
-	contractsdatabase "github.com/goravel/framework/contracts/database"
-	contractsorm "github.com/goravel/framework/contracts/database/orm"
-	goravelgorm "github.com/goravel/framework/database/gorm"
 	"github.com/goravel/sqlite"
 	sqlite3 "github.com/ncruces/go-sqlite3"
 	sqlitedriver "github.com/ncruces/go-sqlite3/driver"
@@ -25,11 +22,14 @@ import (
 	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/defender/contracts"
 	"github.com/gorazana/defender/domain"
+	"github.com/gorazana/defender/internal/storetest"
 )
 
-// memberTestProvider opens core TenantDB on one SQLite file through
-// Goravel's ORM, without booting the application.
+// memberTestProvider opens the member tables of one SQLite file through
+// core database.Scoped (storetest installs the application), without
+// booting the application.
 type memberTestProvider struct {
+	t   testing.TB
 	orm *gormio.DB
 }
 
@@ -49,21 +49,14 @@ func (testGrammar) CompileJsonColumnsUpdate(values map[string]any) (map[string]a
 	return values, nil
 }
 
-func (p memberTestProvider) tenant(ctx context.Context) coredatabase.TenantDB {
-	tenant := scope.From(ctx).Tenant
-	// The query carries ctx: the entities' "tenant" global scope reads it.
-	query := goravelgorm.NewQuery(ctx, nil, contractsdatabase.Config{Driver: "sqlite"}, p.orm, testGrammar{sqlite.NewGrammar(nil, "")}, nil, nil, nil, nil)
-	return coredatabase.NewTenantDB(uint(tenant), "", query, func(fn func(contractsorm.Query) error) error {
-		tx, err := query.BeginTransaction()
-		if err != nil {
-			return err
-		}
-		if err := fn(tx); err != nil {
-			_ = tx.Rollback()
-			return err
-		}
-		return tx.Commit()
-	})
+// tenant opens the store of the tenant in ctx.
+func (p memberTestProvider) tenant(ctx context.Context) coredatabase.DB {
+	p.t.Helper()
+	db, err := coredatabase.Scoped(ctx)
+	if err != nil {
+		p.t.Fatalf("database.Scoped: %v", err)
+	}
+	return db
 }
 
 func (p memberTestProvider) open(ctx context.Context) (*MemberUsers, *MemberRoles, *MemberPermissions, *MemberAuthorization, error) {
@@ -85,7 +78,8 @@ func memberTestDB(t *testing.T) (memberTestProvider, context.Context, context.Co
 	}
 	t.Cleanup(func() { raw.Close() })
 	raw.SetMaxOpenConns(1)
-	p := memberTestProvider{orm: orm}
+	p := memberTestProvider{t: t, orm: orm}
+	storetest.Install(t, orm, nil)
 	for _, q := range []string{
 		`PRAGMA foreign_keys=ON`,
 		`CREATE TABLE member_sso_policy(tenant_id INTEGER PRIMARY KEY,required BOOLEAN NOT NULL DEFAULT false,break_glass_user_id INTEGER NOT NULL DEFAULT 0,revision INTEGER NOT NULL DEFAULT 0)`,
@@ -430,4 +424,10 @@ func TestTenantBulkWritesStayInScope(t *testing.T) {
 	if err := p.orm.Raw("SELECT COUNT(*) FROM member_role_user WHERE tenant_id = 1 AND role_id = ?", role.ID).Scan(&assigned).Error; err != nil || assigned != 3 {
 		t.Fatalf("assignments %d %v", assigned, err)
 	}
+}
+
+// realm is the account realm of the tenant in ctx.
+func (p memberTestProvider) realm(ctx context.Context) accountRealm {
+	db := p.tenant(ctx)
+	return accountRealm{scoped: true, tenant: db, db: db}
 }

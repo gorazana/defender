@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"testing"
 
+	contractsconfig "github.com/goravel/framework/contracts/config"
 	contractsdatabase "github.com/goravel/framework/contracts/database"
 	contractsorm "github.com/goravel/framework/contracts/database/orm"
 	contractsfoundation "github.com/goravel/framework/contracts/foundation"
@@ -18,6 +19,8 @@ import (
 	"gorm.io/gorm/logger"
 
 	corecontracts "github.com/gorazana/core/contracts"
+	"github.com/gorazana/core/contracts/tenancy"
+	tenancyfake "github.com/gorazana/core/contracts/tenancy/fake"
 	coredatabase "github.com/gorazana/core/database"
 	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/defender/contracts"
@@ -62,18 +65,27 @@ type importReviewApp struct {
 func (a importReviewApp) MakeOrm() contractsorm.Orm { return importReviewORM{db: a.db} }
 func (a importReviewApp) Make(key any) (any, error) {
 	switch key {
-	case corecontracts.TenantDatabaseProviderBinding:
-		return a, nil
+	case tenancy.StoresBinding:
+		return tenancyfake.NewStores(tenancy.Store{Connection: "import-review"}), nil
 	case corecontracts.TranslatorBinding:
 		return importReviewTranslator{}, nil
 	default:
 		return nil, errors.New("unexpected import review service")
 	}
 }
-func (importReviewApp) TenantDatabase(ctx context.Context) (corecontracts.TenantDatabase, error) {
-	tenant := scope.From(ctx).Tenant
-	return corecontracts.TenantDatabase{Driver: "sqlite", TenantID: uint(tenant), Connection: "import-review"}, nil
+func (importReviewApp) MakeConfig() contractsconfig.Config { return importReviewConfig{} }
+
+// importReviewConfig registers the store's connection (database.Scoped
+// checks it) and answers nothing else.
+type importReviewConfig struct{ contractsconfig.Config }
+
+func (importReviewConfig) Get(path string, _ ...any) any {
+	if path == "database.connections.import-review" {
+		return map[string]any{"driver": "sqlite"}
+	}
+	return nil
 }
+func (importReviewConfig) GetString(string, ...string) string { return "" }
 
 type importReviewChecker struct{}
 
@@ -104,15 +116,15 @@ func importReviewFixture(t *testing.T, grantOwner bool) (*Accounts, *gormio.DB, 
 			t.Fatal(err)
 		}
 	}
-	owner := coredatabase.TenantColumn{TenantID: 1}
+	owner := coredatabase.Owned{TenantID: 1}
 	fixtures := []any{
-		&entities.MemberUser{TenantColumn: owner, ID: 1, Name: "Import operator", Email: "operator@example.test", Status: "active"},
-		&entities.MemberRole{TenantColumn: owner, ID: 7, Name: "owner", DisplayName: "Tenant owner"},
-		&entities.MemberPermission{TenantColumn: owner, ID: 3, Name: "access.users.view", Module: "access"},
-		&entities.MemberPermissionRole{TenantColumn: owner, PermissionID: 3, RoleID: 7},
+		&entities.MemberUser{Owned: owner, ID: 1, Name: "Import operator", Email: "operator@example.test", Status: "active"},
+		&entities.MemberRole{Owned: owner, ID: 7, Name: "owner", DisplayName: "Tenant owner"},
+		&entities.MemberPermission{Owned: owner, ID: 3, Name: "access.users.view", Module: "access"},
+		&entities.MemberPermissionRole{Owned: owner, PermissionID: 3, RoleID: 7},
 	}
 	if grantOwner {
-		fixtures = append(fixtures, &entities.MemberPermissionUser{TenantColumn: owner, PermissionID: 3, UserID: 1})
+		fixtures = append(fixtures, &entities.MemberPermissionUser{Owned: owner, PermissionID: 3, UserID: 1})
 	}
 	for _, fixture := range fixtures {
 		if err := db.Create(fixture).Error; err != nil {

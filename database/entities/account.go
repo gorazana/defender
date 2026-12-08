@@ -28,7 +28,7 @@ type AccountToken struct {
 func (AccountToken) TableName() string { return "account_tokens" }
 
 type MemberAccountToken struct {
-	coredatabase.TenantColumn
+	coredatabase.Owned
 	AccountTokenColumns
 }
 
@@ -52,7 +52,7 @@ type AccountSession struct {
 func (AccountSession) TableName() string { return "account_sessions" }
 
 type MemberAccountSession struct {
-	coredatabase.TenantColumn
+	coredatabase.Owned
 	AccountSessionColumns
 }
 

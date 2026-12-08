@@ -90,7 +90,7 @@ func (r *MemberUsers) Credential(ctx context.Context, id uint) (active bool, pas
 		return false, "", scopeErr
 	}
 	var rows []entities.MemberUser
-	if err := r.db.Model(&entities.MemberUser{}).Select("status", "password").Where("id = ?", id).Limit(1).Find(&rows); err != nil {
+	if err := r.db.Query().Model(&entities.MemberUser{}).Select("status", "password").Where("id = ?", id).Limit(1).Find(&rows); err != nil {
 		return false, "", err
 	}
 	if len(rows) == 0 {
@@ -104,7 +104,7 @@ func (r *MemberUsers) EmailTaken(ctx context.Context, email string, exceptID uin
 	if scopeErr != nil {
 		return false, scopeErr
 	}
-	n, err := r.db.Model(&entities.MemberUser{}).Where("email = ? AND id <> ?", email, exceptID).Count()
+	n, err := r.db.Query().Model(&entities.MemberUser{}).Where("email = ? AND id <> ?", email, exceptID).Count()
 	return n > 0, err
 }
 func (r *MemberUsers) Count(ctx context.Context) (int64, error) {
@@ -112,7 +112,7 @@ func (r *MemberUsers) Count(ctx context.Context) (int64, error) {
 	if scopeErr != nil {
 		return 0, scopeErr
 	}
-	return r.db.Model(&entities.MemberUser{}).Count()
+	return r.db.Query().Model(&entities.MemberUser{}).Count()
 }
 func (r *MemberUsers) Recent(ctx context.Context, limit int) ([]domain.User, error) {
 	r, scopeErr := r.at(ctx)
@@ -143,12 +143,12 @@ func (r *MemberUsers) Search(ctx context.Context, q contracts.UserQuery) (contra
 	}
 	if q.RoleID != 0 {
 		// The subquery qualifies its own tenant_id.
-		and("id IN (SELECT user_id FROM "+r.db.Name("member_role_user")+" WHERE tenant_id = ? AND role_id = ?)", r.db.TenantID, q.RoleID)
+		and("id IN (SELECT user_id FROM "+r.db.Name("member_role_user")+" WHERE tenant_id = ? AND role_id = ?)", r.db.Tenant(), q.RoleID)
 	}
 	if q.Status != "" {
 		and("COALESCE(status, 'active') = ?", q.Status)
 	}
-	count := r.db.Model(&entities.MemberUser{})
+	count := r.db.Query().Model(&entities.MemberUser{})
 	if where != "" {
 		count = count.Where(where, args...)
 	}
@@ -166,7 +166,7 @@ func (r *MemberUsers) Search(ctx context.Context, q contracts.UserQuery) (contra
 	return contracts.UserPage{Users: users, Total: n}, err
 }
 func (r *MemberUsers) load(where string, args []any, order string, limit, offset int) ([]domain.User, error) {
-	query := r.db.Model(&entities.MemberUser{})
+	query := r.db.Query().Model(&entities.MemberUser{})
 	if where != "" {
 		query = query.Where(where, args...)
 	}
@@ -210,7 +210,7 @@ func (r *MemberUsers) hydrateGrants(users []domain.User) error {
 			permissionIDs[i] = map[uint]bool{}
 		}
 		var held []entities.MemberRoleUser
-		if err := r.db.Model(&entities.MemberRoleUser{}).WhereIn("user_id", ids).Find(&held); err != nil {
+		if err := r.db.Query().Model(&entities.MemberRoleUser{}).WhereIn("user_id", ids).Find(&held); err != nil {
 			return err
 		}
 		for _, grant := range held {
@@ -219,7 +219,7 @@ func (r *MemberUsers) hydrateGrants(users []domain.User) error {
 			}
 		}
 		var direct []entities.MemberPermissionUser
-		if err := r.db.Model(&entities.MemberPermissionUser{}).WhereIn("user_id", ids).Find(&direct); err != nil {
+		if err := r.db.Query().Model(&entities.MemberPermissionUser{}).WhereIn("user_id", ids).Find(&direct); err != nil {
 			return err
 		}
 		for _, grant := range direct {
@@ -274,10 +274,10 @@ func (r *MemberUsers) CreateWithAccess(ctx context.Context, u *domain.User, acce
 	}
 	now := time.Now().UTC()
 	id, err := r.insertID(&entities.MemberUser{}, func(id uint) error {
-		return r.db.Transaction(func(tx coredatabase.TenantDB) error {
+		return r.transaction(func(tx coredatabase.Tx) error {
 			account := *u
 			account.ID = id
-			entity := mappers.MemberUserToEntity(tx.TenantID, account, now)
+			entity := mappers.MemberUserToEntity(tx.Tenant(), account, now)
 			if err := tx.Create(&entity); err != nil {
 				return err
 			}
@@ -295,7 +295,7 @@ func (r *MemberUsers) UpdateWithAccess(ctx context.Context, u *domain.User, acce
 	if scopeErr != nil {
 		return scopeErr
 	}
-	return r.db.Transaction(func(tx coredatabase.TenantDB) error {
+	return r.transaction(func(tx coredatabase.Tx) error {
 		if err := lockSSOPolicy(tx); err != nil {
 			return err
 		}
@@ -303,7 +303,7 @@ func (r *MemberUsers) UpdateWithAccess(ctx context.Context, u *domain.User, acce
 		if status == "" {
 			status = domain.StatusActive
 		}
-		res, err := tx.Model(&entities.MemberUser{}).Where("id = ?", u.ID).Update(map[string]any{
+		res, err := tx.Query().Model(&entities.MemberUser{}).Where("id = ?", u.ID).Update(map[string]any{
 			"name": u.Name, "email": u.Email, "status": status, "updated_by": u.UpdatedBy, "updated_at": time.Now().UTC()})
 		if err != nil {
 			return err
@@ -320,8 +320,8 @@ func (r *MemberUsers) UpdateWithAccess(ctx context.Context, u *domain.User, acce
 
 // replaceAccess replaces a tenant account's roles and direct permissions;
 // every grant target must exist in the same tenant.
-func replaceAccess(tx coredatabase.TenantDB, id uint, a contracts.UserAccess) error {
-	if _, err := tx.Model(&entities.MemberRoleUser{}).Where("user_id = ?", id).Delete(); err != nil {
+func replaceAccess(tx coredatabase.Tx, id uint, a contracts.UserAccess) error {
+	if _, err := tx.Query().Model(&entities.MemberRoleUser{}).Where("user_id = ?", id).Delete(); err != nil {
 		return err
 	}
 	roles := []entities.MemberRoleUser{}
@@ -333,12 +333,12 @@ func replaceAccess(tx coredatabase.TenantDB, id uint, a contracts.UserAccess) er
 		if !found {
 			return errors.New("tenant grant target does not exist")
 		}
-		roles = append(roles, entities.MemberRoleUser{TenantColumn: coredatabase.TenantColumn{TenantID: tx.TenantID}, RoleID: grant, UserID: id})
+		roles = append(roles, entities.MemberRoleUser{Owned: coredatabase.Owned{TenantID: tx.Tenant()}, RoleID: grant, UserID: id})
 	}
 	if err := createAll(tx, roles); err != nil {
 		return err
 	}
-	if _, err := tx.Model(&entities.MemberPermissionUser{}).Where("user_id = ?", id).Delete(); err != nil {
+	if _, err := tx.Query().Model(&entities.MemberPermissionUser{}).Where("user_id = ?", id).Delete(); err != nil {
 		return err
 	}
 	permissions := []entities.MemberPermissionUser{}
@@ -350,7 +350,7 @@ func replaceAccess(tx coredatabase.TenantDB, id uint, a contracts.UserAccess) er
 		if !found {
 			return errors.New("tenant grant target does not exist")
 		}
-		permissions = append(permissions, entities.MemberPermissionUser{TenantColumn: coredatabase.TenantColumn{TenantID: tx.TenantID}, PermissionID: grant, UserID: id})
+		permissions = append(permissions, entities.MemberPermissionUser{Owned: coredatabase.Owned{TenantID: tx.Tenant()}, PermissionID: grant, UserID: id})
 	}
 	return createAll(tx, permissions)
 }
@@ -361,7 +361,7 @@ func (r *MemberUsers) UpdatePassword(ctx context.Context, id uint, hash string, 
 		return scopeErr
 	}
 	now := time.Now().UTC()
-	res, err := r.db.Model(&entities.MemberUser{}).Where("id = ?", id).Update(map[string]any{
+	res, err := r.db.Query().Model(&entities.MemberUser{}).Where("id = ?", id).Update(map[string]any{
 		"password": hash, "password_changed_at": now, "updated_at": now, "updated_by": updatedBy, "password_change_required": changeRequired})
 	if err != nil {
 		return err
@@ -380,7 +380,7 @@ func (r *MemberUsers) PasswordChangeRequired(ctx context.Context, id uint) (bool
 		return false, scopeErr
 	}
 	var rows []entities.MemberUser
-	if err := r.db.Model(&entities.MemberUser{}).Select("password_change_required").Where("id = ?", id).Limit(1).Find(&rows); err != nil {
+	if err := r.db.Query().Model(&entities.MemberUser{}).Select("password_change_required").Where("id = ?", id).Limit(1).Find(&rows); err != nil {
 		return false, err
 	}
 	if len(rows) == 0 {
@@ -398,7 +398,7 @@ func (r *MemberUsers) RehashPassword(ctx context.Context, id uint, current, repl
 	if scopeErr != nil {
 		return scopeErr
 	}
-	res, err := r.db.Model(&entities.MemberUser{}).Where("id = ? AND password = ?", id, current).Update("password", replacement)
+	res, err := r.db.Query().Model(&entities.MemberUser{}).Where("id = ? AND password = ?", id, current).Update("password", replacement)
 	if err != nil {
 		return err
 	}
@@ -410,8 +410,8 @@ func (r *MemberUsers) RehashPassword(ctx context.Context, id uint, current, repl
 }
 
 // endMemberSessions closes the open session index entries of the listed accounts.
-func endMemberSessions(t coredatabase.TenantDB, ids []uint, reason string) error {
-	_, err := t.Model(&entities.MemberAccountSession{}).Where("ended_at IS NULL").WhereIn("user_id", anyIDs(ids)).
+func endMemberSessions(t coredatabase.Tx, ids []uint, reason string) error {
+	_, err := t.Query().Model(&entities.MemberAccountSession{}).Where("ended_at IS NULL").WhereIn("user_id", anyIDs(ids)).
 		Update(map[string]any{"ended_at": time.Now().UTC().UnixMilli(), "ended_reason": reason})
 	return err
 }
@@ -421,25 +421,25 @@ func (r *MemberUsers) Delete(ctx context.Context, id uint) error {
 	if scopeErr != nil {
 		return scopeErr
 	}
-	return r.db.Transaction(func(tx coredatabase.TenantDB) error {
+	return r.transaction(func(tx coredatabase.Tx) error {
 		if err := lockSSOPolicy(tx); err != nil {
 			return err
 		}
 		if _, err := tx.Table("member_users").Where("id = ?", id).Update("status", frameworkdb.Raw("status")); err != nil {
 			return err
 		}
-		for _, grants := range []coredatabase.TenantOwned{&entities.MemberRoleUser{}, &entities.MemberPermissionUser{}, &entities.MemberAccountAvatar{}, &entities.MemberPersonAccount{}} {
-			if _, err := tx.Model(grants).Where("user_id = ?", id).Delete(grants); err != nil {
+		for _, grants := range []ownedRow{&entities.MemberRoleUser{}, &entities.MemberPermissionUser{}, &entities.MemberAccountAvatar{}, &entities.MemberPersonAccount{}} {
+			if _, err := tx.Query().Model(grants).Where("user_id = ?", id).Delete(grants); err != nil {
 				return err
 			}
 		}
-		if _, err := tx.Model(&entities.MemberAccountSession{}).Where("user_id = ?", id).Delete(&entities.MemberAccountSession{}); err != nil {
+		if _, err := tx.Query().Model(&entities.MemberAccountSession{}).Where("user_id = ?", id).Delete(&entities.MemberAccountSession{}); err != nil {
 			return err
 		}
-		if _, err := tx.Model(&entities.MemberAccountToken{}).Where("user_id = ?", id).Delete(&entities.MemberAccountToken{}); err != nil {
+		if _, err := tx.Query().Model(&entities.MemberAccountToken{}).Where("user_id = ?", id).Delete(&entities.MemberAccountToken{}); err != nil {
 			return err
 		}
-		res, err := tx.Model(&entities.MemberUser{}).Where("id = ?", id).Delete(&entities.MemberUser{})
+		res, err := tx.Query().Model(&entities.MemberUser{}).Where("id = ?", id).Delete(&entities.MemberUser{})
 		if err != nil {
 			return err
 		}
@@ -460,11 +460,11 @@ func (r *MemberUsers) SetStatus(ctx context.Context, ids []uint, status string, 
 	if len(ids) == 0 {
 		return nil
 	}
-	return r.db.Transaction(func(tx coredatabase.TenantDB) error {
+	return r.transaction(func(tx coredatabase.Tx) error {
 		if err := lockSSOPolicy(tx); err != nil {
 			return err
 		}
-		if _, err := tx.Model(&entities.MemberUser{}).WhereIn("id", anyIDs(ids)).Update(map[string]any{
+		if _, err := tx.Query().Model(&entities.MemberUser{}).WhereIn("id", anyIDs(ids)).Update(map[string]any{
 			"status": status, "updated_by": updatedBy, "updated_at": time.Now().UTC()}); err != nil {
 			return err
 		}
@@ -485,7 +485,7 @@ func (r *MemberUsers) AddRole(ctx context.Context, ids []uint, roleID uint) erro
 	if scopeErr != nil {
 		return scopeErr
 	}
-	return r.db.Transaction(func(tx coredatabase.TenantDB) error {
+	return r.transaction(func(tx coredatabase.Tx) error {
 		found, err := exists(tx, &entities.MemberRole{}, roleID)
 		if err != nil {
 			return err
@@ -498,7 +498,7 @@ func (r *MemberUsers) AddRole(ctx context.Context, ids []uint, roleID uint) erro
 			return nil
 		}
 		var current []entities.MemberRoleUser
-		if err := tx.Model(&entities.MemberRoleUser{}).Where("role_id = ?", roleID).WhereIn("user_id", anyIDs(ids)).Find(&current); err != nil {
+		if err := tx.Query().Model(&entities.MemberRoleUser{}).Where("role_id = ?", roleID).WhereIn("user_id", anyIDs(ids)).Find(&current); err != nil {
 			return err
 		}
 		held := map[uint]bool{}
@@ -508,7 +508,7 @@ func (r *MemberUsers) AddRole(ctx context.Context, ids []uint, roleID uint) erro
 		rows := []entities.MemberRoleUser{}
 		for _, id := range ids {
 			if !held[id] {
-				rows = append(rows, entities.MemberRoleUser{TenantColumn: coredatabase.TenantColumn{TenantID: tx.TenantID}, RoleID: roleID, UserID: id})
+				rows = append(rows, entities.MemberRoleUser{Owned: coredatabase.Owned{TenantID: tx.Tenant()}, RoleID: roleID, UserID: id})
 			}
 		}
 		return createAll(tx, rows)
@@ -520,6 +520,6 @@ func (r *MemberUsers) RecordSignIn(ctx context.Context, id uint, at time.Time) e
 	if scopeErr != nil {
 		return scopeErr
 	}
-	_, err := r.db.Model(&entities.MemberUser{}).Where("id = ?", id).Update("last_sign_in_at", at.UTC())
+	_, err := r.db.Query().Model(&entities.MemberUser{}).Where("id = ?", id).Update("last_sign_in_at", at.UTC())
 	return err
 }

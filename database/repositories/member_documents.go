@@ -8,7 +8,6 @@ import (
 
 	coredatabase "github.com/gorazana/core/database"
 	coredomain "github.com/gorazana/core/domain"
-	"github.com/gorazana/core/facades"
 	"github.com/gorazana/defender/contracts"
 	"github.com/gorazana/defender/database/entities"
 	"github.com/gorazana/defender/database/mappers"
@@ -31,15 +30,15 @@ type ImportedAccount struct {
 // added; existing roles and direct permissions are never removed.
 func ImportMemberAccounts(ctx context.Context, accounts []ImportedAccount, passwordHash string, actor uint) (created, updated int, err error) {
 	defer grantsChanged(ctx)
-	db, err := facades.TenantDB(ctx)
+	db, err := coredatabase.Scoped(ctx)
 	if err != nil {
 		return 0, 0, err
 	}
 	return importMemberAccounts(db, accounts, passwordHash, actor)
 }
 
-func importMemberAccounts(db coredatabase.TenantDB, accounts []ImportedAccount, passwordHash string, actor uint) (created, updated int, err error) {
-	err = db.Transaction(func(tx coredatabase.TenantDB) error {
+func importMemberAccounts(db coredatabase.DB, accounts []ImportedAccount, passwordHash string, actor uint) (created, updated int, err error) {
+	err = db.Transaction(func(tx coredatabase.Tx) error {
 		created, updated = 0, 0
 		now := time.Now().UTC()
 		for _, account := range accounts {
@@ -51,7 +50,7 @@ func importMemberAccounts(db coredatabase.TenantDB, accounts []ImportedAccount, 
 					return err
 				}
 				by := actor
-				entity := mappers.MemberUserToEntity(tx.TenantID, domain.User{Base: coredomain.Base{ID: id, CreatedBy: &by, UpdatedBy: &by},
+				entity := mappers.MemberUserToEntity(tx.Tenant(), domain.User{Base: coredomain.Base{ID: id, CreatedBy: &by, UpdatedBy: &by},
 					Name: account.Name, Email: strings.ToLower(account.Email), PasswordHash: passwordHash, Status: domain.StatusInvited}, now)
 				if err := tx.Create(&entity); err != nil {
 					return err
@@ -62,7 +61,7 @@ func importMemberAccounts(db coredatabase.TenantDB, accounts []ImportedAccount, 
 				if account.Status != "" {
 					values["status"] = account.Status
 				}
-				res, err := tx.Model(&entities.MemberUser{}).Where("id = ?", id).Update(values)
+				res, err := tx.Query().Model(&entities.MemberUser{}).Where("id = ?", id).Update(values)
 				if err != nil {
 					return err
 				}
@@ -81,7 +80,7 @@ func importMemberAccounts(db coredatabase.TenantDB, accounts []ImportedAccount, 
 				}
 				// Roles are added; an existing assignment is kept (native
 				// upsert: the builder has none).
-				if _, err := tx.Exec("INSERT INTO "+tx.Name("member_role_user")+" (tenant_id,role_id,user_id) VALUES (?,?,?) ON CONFLICT DO NOTHING", tx.TenantID, role, id); err != nil {
+				if _, err := tx.Exec("INSERT INTO "+tx.Name("member_role_user")+" (tenant_id,role_id,user_id) VALUES (?,?,?) ON CONFLICT DO NOTHING", tx.Tenant(), role, id); err != nil {
 					return err
 				}
 			}

@@ -98,7 +98,7 @@ func (Catalogue) Sync(ctx context.Context, module string, declared []coresecurit
 	if scope.From(ctx).Tenant == 0 {
 		return syncInstallation(ctx, module, declared)
 	}
-	db, err := facades.TenantDB(persistenceContext(ctx))
+	db, err := coredatabase.Scoped(persistenceContext(ctx))
 	if err != nil {
 		return 0, err
 	}
@@ -139,15 +139,15 @@ func syncInstallation(ctx context.Context, module string, declared []coresecurit
 	return added, nil
 }
 
-func syncTenant(db coredatabase.TenantDB, module string, declared []coresecurity.Permission) (int, error) {
+func syncTenant(db coredatabase.DB, module string, declared []coresecurity.Permission) (int, error) {
 	added := 0
-	err := db.Transaction(func(tx coredatabase.TenantDB) error {
+	err := db.Transaction(func(tx coredatabase.Tx) error {
 		added = 0
 		now := time.Now().UTC()
 		var ids []uint
 		for _, d := range declared {
 			var current []entities.MemberPermission
-			if err := tx.Model(&entities.MemberPermission{}).Where("name = ?", d.Name).Limit(1).Find(&current); err != nil {
+			if err := tx.Query().Model(&entities.MemberPermission{}).Where("name = ?", d.Name).Limit(1).Find(&current); err != nil {
 				return err
 			}
 			switch {
@@ -156,7 +156,7 @@ func syncTenant(db coredatabase.TenantDB, module string, declared []coresecurity
 				if err != nil {
 					return err
 				}
-				entity := mappers.MemberPermissionToEntity(tx.TenantID, id, module, d, now)
+				entity := mappers.MemberPermissionToEntity(tx.Tenant(), id, module, d, now)
 				if err := tx.Create(&entity); err != nil {
 					return err
 				}
@@ -165,7 +165,7 @@ func syncTenant(db coredatabase.TenantDB, module string, declared []coresecurity
 			case current[0].Module != module:
 				return ownedElsewhere(d.Name, current[0].Module)
 			case current[0].Description != d.Label:
-				if _, err := tx.Model(&entities.MemberPermission{}).Where("id = ?", current[0].ID).Update(map[string]any{"description": d.Label, "updated_at": now}); err != nil {
+				if _, err := tx.Query().Model(&entities.MemberPermission{}).Where("id = ?", current[0].ID).Update(map[string]any{"description": d.Label, "updated_at": now}); err != nil {
 					return err
 				}
 			}
@@ -186,9 +186,9 @@ func syncTenant(db coredatabase.TenantDB, module string, declared []coresecurity
 }
 
 // ownerRole is the tenant's owner role ("owner"), when it exists.
-func ownerRole(tx coredatabase.TenantDB) (uint, bool, error) {
+func ownerRole(tx coredatabase.Tx) (uint, bool, error) {
 	var roles []entities.MemberRole
-	if err := tx.Model(&entities.MemberRole{}).Where("name = ?", OwnerRole).Order("id asc").Limit(1).Find(&roles); err != nil {
+	if err := tx.Query().Model(&entities.MemberRole{}).Where("name = ?", OwnerRole).Order("id asc").Limit(1).Find(&roles); err != nil {
 		return 0, false, err
 	}
 	if len(roles) == 0 {
@@ -199,9 +199,9 @@ func ownerRole(tx coredatabase.TenantDB) (uint, bool, error) {
 
 // grantRole adds permissions to a tenant role; existing grants are kept
 // (native upsert: the builder has none).
-func grantRole(tx coredatabase.TenantDB, role uint, permissions []uint) error {
+func grantRole(tx coredatabase.Tx, role uint, permissions []uint) error {
 	for _, id := range permissions {
-		if _, err := tx.Exec("INSERT INTO "+tx.Name("member_permission_role")+" (tenant_id,role_id,permission_id) VALUES (?,?,?) ON CONFLICT DO NOTHING", tx.TenantID, role, id); err != nil {
+		if _, err := tx.Exec("INSERT INTO "+tx.Name("member_permission_role")+" (tenant_id,role_id,permission_id) VALUES (?,?,?) ON CONFLICT DO NOTHING", tx.Tenant(), role, id); err != nil {
 			return err
 		}
 	}
@@ -235,7 +235,7 @@ func (Catalogue) Prune(ctx context.Context, module string, keep []string, apply 
 		}
 		return pruned, nil
 	}
-	db, err := facades.TenantDB(persistenceContext(ctx))
+	db, err := coredatabase.Scoped(persistenceContext(ctx))
 	if err != nil {
 		return coresecurity.Pruned{}, err
 	}
@@ -243,7 +243,7 @@ func (Catalogue) Prune(ctx context.Context, module string, keep []string, apply 
 		return pruneTenant(db, module, keep, false)
 	}
 	var pruned coresecurity.Pruned
-	err = db.Transaction(func(tx coredatabase.TenantDB) error {
+	err = db.Transaction(func(tx coredatabase.Tx) error {
 		var err error
 		pruned, err = pruneTenant(tx, module, keep, true)
 		return err
@@ -302,10 +302,10 @@ func pruneInstallation(query contractsorm.Query, module string, keep []string, a
 	return pruned, nil
 }
 
-func pruneTenant(db coredatabase.TenantDB, module string, keep []string, apply bool) (coresecurity.Pruned, error) {
+func pruneTenant(db coredatabase.Tx, module string, keep []string, apply bool) (coresecurity.Pruned, error) {
 	var pruned coresecurity.Pruned
 	var members []entities.MemberPermission
-	if err := db.Model(&entities.MemberPermission{}).Where("module = ?", module).Find(&members); err != nil {
+	if err := db.Query().Model(&entities.MemberPermission{}).Where("module = ?", module).Find(&members); err != nil {
 		return pruned, err
 	}
 	rows := make([]entities.Permission, 0, len(members))
@@ -316,23 +316,23 @@ func pruneTenant(db coredatabase.TenantDB, module string, keep []string, apply b
 	pruned.Permissions = int64(len(ids))
 	for start := 0; start < len(ids); start += pruneBatch {
 		chunk := ids[start:min(start+pruneBatch, len(ids))]
-		for _, grant := range []coredatabase.TenantOwned{&entities.MemberPermissionRole{}, &entities.MemberPermissionUser{}} {
+		for _, grant := range []ownedRow{&entities.MemberPermissionRole{}, &entities.MemberPermissionUser{}} {
 			if !apply {
-				n, err := db.Model(grant).Where("permission_id IN ?", chunk).Count()
+				n, err := db.Query().Model(grant).Where("permission_id IN ?", chunk).Count()
 				if err != nil {
 					return pruned, err
 				}
 				pruned.Grants += n
 				continue
 			}
-			result, err := db.Model(grant).Where("permission_id IN ?", chunk).Delete()
+			result, err := db.Query().Model(grant).Where("permission_id IN ?", chunk).Delete()
 			if err != nil {
 				return pruned, err
 			}
 			pruned.Grants += result.RowsAffected
 		}
 		if apply {
-			if _, err := db.Model(&entities.MemberPermission{}).Where("id IN ?", chunk).Delete(); err != nil {
+			if _, err := db.Query().Model(&entities.MemberPermission{}).Where("id IN ?", chunk).Delete(); err != nil {
 				return pruned, err
 			}
 		}
