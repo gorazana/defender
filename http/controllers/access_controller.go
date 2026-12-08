@@ -4,6 +4,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/gorazana/core/authz"
 	corecontracts "github.com/gorazana/core/contracts"
 	"github.com/gorazana/core/kernel/scope"
 
@@ -260,6 +261,16 @@ func loginDestination(ctx contractshttp.Context) string {
 	// A temporary password is replaced before anything else (PWD-01).
 	if required, err := security.PasswordChangeRequired(ctx); err == nil && required {
 		return middleware.PasswordChangePath
+	}
+	// The core.identity stage authenticated this request before it signed
+	// in, so its scope still holds the anonymous actor. Decide for the actor
+	// Defender's identity now reads from this session, the one the next
+	// request carries; core's authz answers as it will there.
+	if actor, err := (security.Identity{}).Authenticate(ctx, nil); err == nil {
+		if allowed, err := authz.Allows(scope.WithActor(ctx.Context(), actor), "core.home.view"); err == nil && allowed {
+			return "/dashboard"
+		}
+		return "/account"
 	}
 	if facades.Gate(ctx).Allows("core.home.view", nil) {
 		return "/dashboard"

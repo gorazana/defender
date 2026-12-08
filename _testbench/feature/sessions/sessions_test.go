@@ -2,7 +2,6 @@ package sessions_test
 
 import (
 	"fmt"
-	"github.com/gorazana/core/contracts/tenancy"
 	"github.com/gorazana/core/kernel/scope"
 	"net/http/httptest"
 	"net/url"
@@ -16,6 +15,7 @@ import (
 	corecontracts "github.com/gorazana/core/contracts"
 	"github.com/gorazana/core/facades"
 	"github.com/gorazana/core/http/featuretest"
+	"github.com/gorazana/defender/testing/accounttest"
 
 	frameworkhash "github.com/goravel/framework/hash"
 )
@@ -51,6 +51,18 @@ func visit(c *featuretest.Client, path string) (int, string) {
 	recorder := httptest.NewRecorder()
 	c.Router.ServeHTTP(recorder, request)
 	return recorder.Code, recorder.Header().Get("Location")
+}
+
+// signIn signs c in through Defender's own sign-in route, as
+// accounttest.SignIn does, on the caller's browser: its User-Agent names the
+// device the session list shows.
+func signIn(t *testing.T, c *featuretest.Client, email, secret string) {
+	t.Helper()
+	if status := c.Status("GET", "/login", "text/html"); status != 200 && status != 302 {
+		t.Fatalf("GET /login on %s: status %d", c.Host, status)
+	}
+	c.JSON("POST", "/api/login", map[string]any{"email": email, "password": secret}, 200)
+	c.JSON("GET", "/api/me", nil, 200)
 }
 
 var linkPattern = regexp.MustCompile(`https?://\S+`)
@@ -103,8 +115,8 @@ func TestSessionsAndInvitations(t *testing.T) {
 
 	// Two browsers: each sees both, and knows which one it is.
 	first, second := browser("localhost"), browser("localhost")
-	first.Login("platform@example.test", password)
-	second.Login("platform@example.test", password)
+	signIn(t, first, "platform@example.test", password)
+	signIn(t, second, "platform@example.test", password)
 	open := list(security(first)["sessions"])
 	if len(open) != 2 || open[0]["device"] != "Firefox · Linux" || open[0]["address"] == "" {
 		t.Fatalf("sessions = %v", open)
@@ -144,14 +156,14 @@ func TestSessionsAndInvitations(t *testing.T) {
 
 	// Sign out everywhere else.
 	third := browser("localhost")
-	third.Login("platform@example.test", password)
+	signIn(t, third, "platform@example.test", password)
 	first.Send("POST", "/account/sessions/revoke-others", form(url.Values{}), formType, "", 303)
 	third.JSON("GET", "/api/me", nil, 401)
 	first.JSON("GET", "/api/me", nil, 200)
 
 	// A password change ends the other sessions; this browser stays signed in.
 	fourth := browser("localhost")
-	fourth.Login("platform@example.test", password)
+	signIn(t, fourth, "platform@example.test", password)
 	first.Send("POST", "/account/password", form(url.Values{"current_password": {password}, "password": {"Changed-sessions-fixture-55!"}, "password_confirmation": {"Changed-sessions-fixture-55!"}}), formType, "", 303)
 	fourth.JSON("GET", "/api/me", nil, 401)
 	first.JSON("GET", "/api/me", nil, 200)
@@ -171,34 +183,17 @@ func TestSessionsAndInvitations(t *testing.T) {
 
 	// Tenant: an administrator invites a person by email.
 	platform := browser("localhost")
-	platform.Login("platform@example.test", "Changed-sessions-fixture-55!")
+	signIn(t, platform, "platform@example.test", "Changed-sessions-fixture-55!")
 	tenant := featuretest.ID(platform.JSON("POST", "/api/admin/tenants", map[string]any{"name": "Northwind", "slug": "northwind"}, 201)["tenant"])
 	platform.JSON("POST", fmt.Sprintf("/api/admin/tenants/%d/domains", tenant), map[string]any{"host": "northwind.example.test"}, 204)
 	if err := app.MakeArtisan().Call(fmt.Sprintf("tenant:migrate --tenant=%d", tenant)); err != nil {
 		t.Fatal(err)
 	}
-	operations, _ := facades.Resolve[tenancy.Tenants](tenancy.TenantsBinding)
-	accounts, _ := facades.Resolve[corecontracts.TenantAccounts](corecontracts.TenantAccountsBinding)
-	scoped, release, err := operations.Enter(t.Context(), scope.TenantID(tenant))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := accounts.ProvisionOwner(scoped, corecontracts.TenantOwnerInput{Name: "Owner", Email: "owner@example.test", Password: password}); err != nil {
-		t.Fatal(err)
-	}
-	// Complete the explicit owner-onboarding flow: ProvisionOwner grants
-	// Access's catalogue; the installer adds all registered tenant rights,
-	// including Core Home, while the same tenant operation lock is held.
-	installer, err := facades.Resolve[corecontracts.TenantPermissionInstaller](corecontracts.TenantPermissionsBinding)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := installer.InstallRegistered(scoped, true); err != nil {
-		t.Fatal(err)
-	}
-	release()
-	owner := browser("northwind.example.test")
-	owner.Login("owner@example.test", password)
+	// The owner is invited through security.Accounts in the tenant's scope
+	// and accepts on its host; owner standing holds every permission of the
+	// tenant's catalogue, Core Home included (ADR-23 R43, R59.4).
+	owner := accounttest.Owner(t, app, scope.TenantID(tenant), "northwind.example.test", "owner@example.test", password)
+	owner.Headers["User-Agent"] = firefox
 	// D10: a signed-in person opening "/" or the sign-in page lands on the
 	// home of their own realm, never on the sign-in form.
 	for _, signedIn := range []*featuretest.Client{platform, owner} {
@@ -301,7 +296,7 @@ func TestSessionsAndInvitations(t *testing.T) {
 			t.Fatal(err)
 		}
 		upgraded := browser(realm.host)
-		upgraded.Login(realm.email, realm.secret)
+		signIn(t, upgraded, realm.email, realm.secret)
 		upgraded.JSON("GET", "/api/me", nil, 200)
 		realm.other.JSON("GET", "/api/me", nil, 401)
 		var stored string

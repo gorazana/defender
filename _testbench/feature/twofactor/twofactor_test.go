@@ -22,6 +22,7 @@ import (
 	accesscontracts "github.com/gorazana/defender/contracts"
 	"github.com/gorazana/defender/database/repositories"
 	"github.com/gorazana/defender/domain"
+	"github.com/gorazana/defender/testing/accounttest"
 )
 
 const (
@@ -136,6 +137,8 @@ func TestTwoFactor(t *testing.T) {
 	policy := accessfixture.InstallSettings(app)
 	audit := accessfixture.InstallAudit(app)
 	notifier := accessfixture.InstallNotifications(app)
+	// accounttest reads the owner's invitation link from captured mail.
+	accessfixture.InstallMail(app)
 	for _, command := range []string{"migrate", accessfixture.InstallModulesCommand(t, app), "db:seed"} {
 		if err := app.MakeArtisan().Call(command); err != nil {
 			t.Fatal(command, err)
@@ -144,8 +147,7 @@ func TestTwoFactor(t *testing.T) {
 	pool, _ := app.MakeOrm().DB()
 
 	// Platform: enrol; the secret is stored encrypted.
-	platform := featuretest.New(t, app.MakeRoute(), "localhost")
-	platform.Login("platform@example.test", password)
+	platform := accounttest.SignIn(t, app, "localhost", "platform@example.test", password)
 	secret, codes, enrolledCode := enrol(t, platform)
 	var stored string
 	_ = pool.QueryRow("SELECT mfa_secret FROM users WHERE email = 'platform@example.test'").Scan(&stored)
@@ -232,15 +234,6 @@ func TestTwoFactor(t *testing.T) {
 		t.Fatal(err)
 	}
 	operations, _ := facades.Resolve[tenancy.Tenants](tenancy.TenantsBinding)
-	accounts, _ := facades.Resolve[corecontracts.TenantAccounts](corecontracts.TenantAccountsBinding)
-	scoped, release, err := operations.Enter(t.Context(), scope.TenantID(tenant))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := accounts.ProvisionOwner(scoped, corecontracts.TenantOwnerInput{Name: "Owner", Email: "owner@example.test", Password: password}); err != nil {
-		t.Fatal(err)
-	}
-	release()
 	setPolicy := func(key, value string) {
 		t.Helper()
 		ctx, release, err := operations.Enter(t.Context(), scope.TenantID(tenant))
@@ -252,9 +245,12 @@ func TestTwoFactor(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	owner := featuretest.New(t, app.MakeRoute(), "northwind.example.test")
-	owner.Login("owner@example.test", password)
-	owner.JSON("POST", "/admin/users", map[string]any{"name": "Member", "email": "member@example.test", "password": password, "password_confirmation": password}, 201)
+	// The owner is invited through security.Accounts and accepts on the
+	// tenant's host (ADR-23 R43, R59.4).
+	owner := accounttest.Owner(t, app, scope.TenantID(tenant), "northwind.example.test", "owner@example.test", password)
+	created := owner.JSON("POST", "/admin/users", map[string]any{"name": "Member", "email": "member@example.test", "password": password, "password_confirmation": password}, 201)
+	temporary, _ := created["temporary_password"].(string)
+	accessfixture.ChooseOwnPassword(t, app, "northwind.example.test", "member@example.test", temporary, password)
 	var linksMemberID uint
 	if e := pool.QueryRow("SELECT id FROM member_users WHERE tenant_id = ? AND email = ?", tenant, "member@example.test").Scan(&linksMemberID); e != nil {
 		t.Fatal(e)
@@ -293,8 +289,7 @@ func TestTwoFactor(t *testing.T) {
 	platform.Send("GET", "/admin/users", nil, "", "text/html", 200)
 
 	// The member enrols too; the owner resets it (audited, the member is told).
-	member := featuretest.New(t, app.MakeRoute(), "northwind.example.test")
-	member.Login("member@example.test", password)
+	member := accounttest.SignIn(t, app, "northwind.example.test", "member@example.test", password)
 	member.Send("GET", "/dashboard", nil, "", "text/html", 403)
 	_, memberCodes, _ := enrol(t, member)
 	// Real bridge -> rotated pending session -> existing Access MFA challenge.
@@ -303,8 +298,8 @@ func TestTwoFactor(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	installer, _ := facades.Resolve[corecontracts.TenantPermissionInstaller](corecontracts.TenantPermissionsBinding)
-	if _, e = installer.Install(requiredScope, []coresecurity.Permission{{Name: "sso.providers.manage"}}, true); e != nil {
+	catalogue, _ := facades.Resolve[coresecurity.Catalogue](coresecurity.CatalogueBinding)
+	if _, e = catalogue.Sync(requiredScope, "sso", []coresecurity.Permission{{Name: "sso.providers.manage", Label: "Manage SSO"}}); e != nil {
 		t.Fatal(e)
 	}
 	var recoveryID uint

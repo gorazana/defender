@@ -10,6 +10,7 @@ import (
 	"github.com/gorazana/core/kernel/errs"
 	"github.com/gorazana/core/module"
 	"github.com/gorazana/defender/database/entities"
+	"github.com/gorazana/defender/testing/accounttest"
 )
 
 func TestAccessRouteURLsAndCrossOwnerProps(t *testing.T) {
@@ -67,7 +68,7 @@ func TestAccessRouteURLsAndCrossOwnerProps(t *testing.T) {
 			t.Fatalf("client route %s = %#v", test.role, urls[test.role])
 		}
 	}
-	client.Login("route-owner@example.test", "Synthetic-route-password-418!")
+	client = accounttest.SignIn(t, app, "localhost", "route-owner@example.test", "Synthetic-route-password-418!")
 	account := client.Page(urlFor("access.account.show", nil))
 	if account.Props["can_view_dashboard"] != true || account.Props["dashboard_url"] != urlFor("core.workspace.home", nil) {
 		t.Fatalf("account workspace link = %v, authorized = %v", account.Props["dashboard_url"], account.Props["can_view_dashboard"])

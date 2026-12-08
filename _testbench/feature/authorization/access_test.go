@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	contractshttp "github.com/goravel/framework/contracts/http"
 	"github.com/goravel/framework/contracts/route"
-	"github.com/gorazana/core/authz"
 	corecontracts "github.com/gorazana/core/contracts"
 	coresecurity "github.com/gorazana/core/contracts/security"
 	coredatabase "github.com/gorazana/core/database"
@@ -70,11 +69,10 @@ func TestAuthorizationSeedingRelationsAndBackendLogin(t *testing.T) {
 	accessfixture.InstallLocalisation(t, app)
 	// These capabilities must resolve with Defender as the only feature module.
 	for key, accepts := range map[string]func(any) bool{
-		corecontracts.CurrentIdentityBinding:   func(value any) bool { _, ok := value.(corecontracts.CurrentIdentity); return ok },
-		corecontracts.PermissionCheckerBinding: func(value any) bool { _, ok := value.(corecontracts.PermissionChecker); return ok },
-		corecontracts.LandlordAccountsBinding:  landlordAccountPorts,
-		corecontracts.TenantAccountsBinding:    func(value any) bool { _, ok := value.(corecontracts.TenantAccounts); return ok },
-		corecontracts.TenantPermissionsBinding: func(value any) bool { _, ok := value.(corecontracts.TenantPermissionInstaller); return ok },
+		coresecurity.IdentityBinding:    func(value any) bool { _, ok := value.(coresecurity.Identity); return ok },
+		coresecurity.PermissionsBinding: func(value any) bool { _, ok := value.(coresecurity.Permissions); return ok },
+		coresecurity.CatalogueBinding:   func(value any) bool { _, ok := value.(coresecurity.Catalogue); return ok },
+		coresecurity.AccountsBinding:    func(value any) bool { _, ok := value.(coresecurity.Accounts); return ok },
 	} {
 		value, err := app.Make(key)
 		if err != nil || !accepts(value) {
@@ -273,10 +271,15 @@ func TestAuthorizationSeedingRelationsAndBackendLogin(t *testing.T) {
 		}
 	}
 	// Reports is an independent test catalogue, not an installed module in
-	// this fixture. Use Core's actual owner-checked persistence boundary.
+	// this fixture. Use the actual owner-checked persistence boundary: the
+	// installation catalogue of the bound security.catalogue (ADR-23 R42).
+	catalogue, err := facades.Resolve[coresecurity.Catalogue](coresecurity.CatalogueBinding)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for i := 0; i < 2; i++ {
-		if err := authz.SeedPermissions("reports", []coresecurity.Permission{
-			{Name: "reports.definitions.view", Label: "View module reports"},
+		if _, err := catalogue.Sync(context.Background(), "reports", []coresecurity.Permission{
+			{Name: "reports.definitions.view", Label: "View module reports", Available: coresecurity.InstallationOnly},
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -284,9 +287,9 @@ func TestAuthorizationSeedingRelationsAndBackendLogin(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := authz.SeedPermissions("reports", []coresecurity.Permission{
-		{Name: "reports.definitions.export", Label: "Export reports"},
-		{Name: "access.users.view", Label: "Conflicting owner"},
+	if _, err := catalogue.Sync(context.Background(), "reports", []coresecurity.Permission{
+		{Name: "reports.definitions.export", Label: "Export reports", Available: coresecurity.InstallationOnly},
+		{Name: "access.users.view", Label: "Conflicting owner", Available: coresecurity.InstallationOnly},
 	}); err == nil {
 		t.Fatal("permission ownership was silently reassigned")
 	}
@@ -745,13 +748,7 @@ func TestAuthorizationSeedingRelationsAndBackendLogin(t *testing.T) {
 	}
 }
 
-func landlordAccountPorts(value any) bool {
-	_, lookup := value.(corecontracts.LandlordAccounts)
-	_, directory := value.(corecontracts.LandlordAccountDirectory)
-	return lookup && directory
-}
-
-func allowed(t *testing.T, checker corecontracts.PermissionChecker, id uint, name string) bool {
+func allowed(t *testing.T, checker accesscontracts.AccountPermissions, id uint, name string) bool {
 	t.Helper()
 	ok, err := checker.Allows(context.Background(), id, name)
 	if err != nil {

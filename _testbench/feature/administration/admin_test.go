@@ -20,6 +20,7 @@ import (
 	"github.com/gorazana/core/http/inertiatest"
 	"github.com/gorazana/defender/database/entities"
 	"github.com/gorazana/defender/http/requests"
+	"github.com/gorazana/defender/testing/accounttest"
 )
 
 const password = "Local-admin-password-734!"
@@ -264,8 +265,7 @@ func TestWorkspaceAndUserAdministration(t *testing.T) {
 	expect(t, admin.post("/workspace/arrange", url.Values{"order[]": {"access", "logistics"}}), http.StatusSeeOther, "/dashboard?arrange=1")
 	// PERF-F4 statement budget (PA-05): landlord Home answers every ability
 	// from one permission set per request (was 159 statements).
-	budget := featuretest.New(t, app.MakeRoute(), "example.com")
-	budget.Login("admin@example.test", password)
+	budget := accounttest.SignIn(t, app, "example.com", "admin@example.test", password)
 	budget.AssertMaxQueries(55, func() { budget.Page("/dashboard") })
 	// UX-W1-01: an account without roles serialises empty lists, never null
 	// (the React list and drawer read their lengths).

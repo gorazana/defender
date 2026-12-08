@@ -2,7 +2,6 @@ package recovery_test
 
 import (
 	"fmt"
-	"github.com/gorazana/core/contracts/tenancy"
 	"github.com/gorazana/core/kernel/scope"
 	"net/url"
 	"path/filepath"
@@ -15,6 +14,7 @@ import (
 	corecontracts "github.com/gorazana/core/contracts"
 	"github.com/gorazana/core/facades"
 	"github.com/gorazana/core/http/featuretest"
+	"github.com/gorazana/defender/testing/accounttest"
 	"github.com/gorazana/defender/usecases"
 )
 
@@ -39,7 +39,8 @@ func mails(t *testing.T, to string, want int) []corecontracts.SentMail {
 	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
 		found = nil
 		for _, m := range log.(corecontracts.MailLog).Sent() {
-			if m.To == to {
+			// The owner's invitation (accounttest.Owner) is not recovery mail.
+			if m.To == to && !strings.Contains(m.Text, "/invitation/") {
 				found = append(found, m)
 			}
 		}
@@ -145,8 +146,7 @@ func TestRecoveryAndVerification(t *testing.T) {
 		t.Fatal("a used link is still offered")
 	}
 	visitor.JSON("POST", "/api/login", map[string]any{"email": "platform@example.test", "password": password}, 401)
-	platform := featuretest.New(t, app.MakeRoute(), "localhost")
-	platform.Login("platform@example.test", newPassword)
+	platform := accounttest.SignIn(t, app, "localhost", "platform@example.test", newPassword)
 	security := platform.Page("/account").Props["security"].(map[string]any)
 	if security["email_verified"] != true || security["password_changed_at"] == "" {
 		t.Fatalf("after reset the overview = %v", security)
@@ -165,16 +165,13 @@ func TestRecoveryAndVerification(t *testing.T) {
 	if err := app.MakeArtisan().Call(fmt.Sprintf("tenant:migrate --tenant=%d", tenant)); err != nil {
 		t.Fatal(err)
 	}
-	operations, _ := facades.Resolve[tenancy.Tenants](tenancy.TenantsBinding)
-	accounts, _ := facades.Resolve[corecontracts.TenantAccounts](corecontracts.TenantAccountsBinding)
-	scoped, release, err := operations.Enter(t.Context(), scope.TenantID(tenant))
-	if err != nil {
+	// The owner is invited through security.Accounts and accepts on the
+	// tenant's host (ADR-23 R43, R59.4). Accepting the emailed link verifies
+	// the address; the verification below starts from an unverified one.
+	accounttest.Owner(t, app, scope.TenantID(tenant), "northwind.example.test", "owner@example.test", password)
+	if _, err := pool.Exec("UPDATE member_users SET email_verified_at = NULL WHERE tenant_id = ? AND email = ?", tenant, "owner@example.test"); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := accounts.ProvisionOwner(scoped, corecontracts.TenantOwnerInput{Name: "Owner", Email: "owner@example.test", Password: password}); err != nil {
-		t.Fatal(err)
-	}
-	release()
 	member := featuretest.New(t, app.MakeRoute(), "northwind.example.test")
 	member.Send("GET", "/forgot-password", nil, "", "text/html", 200)
 	member.Send("POST", "/forgot-password", form(url.Values{"email": {"owner@example.test"}}), formType, "", 303)
@@ -186,13 +183,13 @@ func TestRecoveryAndVerification(t *testing.T) {
 		t.Fatal("a tenant link works on the platform host")
 	}
 	var tenantTokens int
-	_ = pool.QueryRow("SELECT COUNT(*) FROM member_account_tokens WHERE tenant_id = ?", tenant).Scan(&tenantTokens)
+	_ = pool.QueryRow("SELECT COUNT(*) FROM member_account_tokens WHERE tenant_id = ? AND purpose = 'reset'", tenant).Scan(&tenantTokens)
 	if tenantTokens != 1 {
 		t.Fatalf("tenant tokens = %d", tenantTokens)
 	}
 
 	// Verification for a signed-in member.
-	member.Login("owner@example.test", password)
+	member = accounttest.SignIn(t, app, "northwind.example.test", "owner@example.test", password)
 	security = member.Page("/account").Props["security"].(map[string]any)
 	if security["email_verified"] != false || security["verification_url"] != "/account/verification" {
 		t.Fatalf("member overview = %v", security)

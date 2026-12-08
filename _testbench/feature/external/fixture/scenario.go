@@ -16,7 +16,6 @@ import (
 	"testing"
 	"time"
 
-	core "github.com/gorazana/core/contracts"
 	coresecurity "github.com/gorazana/core/contracts/security"
 	"github.com/gorazana/core/facades"
 	"github.com/gorazana/core/http/featuretest"
@@ -24,6 +23,7 @@ import (
 	"github.com/gorazana/defender/database/entities"
 	"github.com/gorazana/defender/database/repositories"
 	"github.com/gorazana/defender/domain"
+	"github.com/gorazana/defender/testing/accounttest"
 	"github.com/gorazana/defender/usecases"
 )
 
@@ -71,18 +71,25 @@ func Run(t *testing.T, dsn string) {
 		}
 	}
 	app := accessfixture.Boot(t)
+	// accounttest reads the owners' invitation links from captured mail.
+	accessfixture.InstallMail(app)
 	for _, cmd := range []string{"migrate", "migrate", accessfixture.InstallModulesCommand(t, app), "db:seed"} {
 		if e := app.MakeArtisan().Call(cmd); e != nil {
 			t.Fatal(e)
 		}
 	}
-	browser := featuretest.New(t, app.MakeRoute(), "localhost")
-	browser.Login("platform@example.test", password)
+	browser := accounttest.SignIn(t, app, "localhost", "platform@example.test", password)
+	var operators []uint
+	if e := facades.Orm().Query().Table("users").Where("email = ?", "platform@example.test").Pluck("id", &operators); e != nil || len(operators) != 1 {
+		t.Fatal("platform operator", operators, e)
+	}
+	operator := operators[0]
 	ops, e := facades.Resolve[tenancy.Tenants](tenancy.TenantsBinding)
 	if e != nil {
 		t.Fatal(e)
 	}
-	owners, _ := facades.Resolve[core.TenantAccounts](core.TenantAccountsBinding)
+	accounts, _ := facades.Resolve[coresecurity.Accounts](coresecurity.AccountsBinding)
+	catalogue, _ := facades.Resolve[coresecurity.Catalogue](coresecurity.CatalogueBinding)
 	passwords, _ := facades.Resolve[contracts.PasswordHasher](contracts.PasswordHasherBinding)
 	repo := repositories.ExternalIdentities{}
 	policy := contracts.ExternalProviderPolicy{ProviderID: "idp", AllowedDomains: []string{"example.test"}}
@@ -90,19 +97,24 @@ func Run(t *testing.T, dsn string) {
 	run := time.Now().UnixNano() % 1000000000
 	for _, slug := range []string{fmt.Sprintf("ext-one-%d", run), fmt.Sprintf("ext-two-%d", run)} {
 		tenant := featuretest.ID(browser.JSON("POST", "/api/admin/tenants", map[string]any{"name": slug, "slug": slug}, 201)["tenant"])
+		host := slug + ".example.test"
+		browser.JSON("POST", fmt.Sprintf("/api/admin/tenants/%d/domains", tenant), map[string]any{"host": host}, 204)
 		if e := app.MakeArtisan().Call(fmt.Sprintf("tenant:migrate --tenant=%d", tenant)); e != nil {
 			t.Fatal(e)
 		}
+		// The owner is invited through security.Accounts and chooses the
+		// password in Defender's own accept flow (ADR-23 R43, R59.4).
+		accounttest.Owner(t, app, scope.TenantID(tenant), host, identity.Email, password)
 		ctx, release, e := ops.Enter(t.Context(), scope.TenantID(tenant))
 		if e != nil {
 			t.Fatal(e)
 		}
-		owner, _, e := owners.ProvisionOwner(ctx, core.TenantOwnerInput{Name: "Owner", Email: identity.Email, Password: password})
-		if e != nil {
-			t.Fatal(e)
+		ownerAccount, known, e := accounts.ByEmail(ctx, identity.Email)
+		if e != nil || !known || !ownerAccount.Active {
+			t.Fatal("owner account", ownerAccount, known, e)
 		}
-		installer, _ := facades.Resolve[core.TenantPermissionInstaller](core.TenantPermissionsBinding)
-		if _, e := installer.Install(ctx, []coresecurity.Permission{{Name: "sso.providers.manage", Label: "Manage SSO"}}, true); e != nil {
+		owner := uint(ownerAccount.ID)
+		if _, e := catalogue.Sync(ctx, "sso", []coresecurity.Permission{{Name: "sso.providers.manage", Label: "Manage SSO"}}); e != nil {
 			t.Fatal(e)
 		}
 		users, roles, _, checker, e := repositories.NewMemberRepositories(ctx)
@@ -421,11 +433,13 @@ func Run(t *testing.T, dsn string) {
 		if _, e = login.Execute(ctx, usecases.LoginInput{Email: identity.Email, Password: password}); e != nil {
 			t.Fatal("break glass blocked", e)
 		}
-		sess.id = core.SupportIdentityBase + 1
-		if e = service.Unlink(ctx, "idp", "subject"); e == nil {
+		// A support session acts as a Support actor (ADR-23 R59.7.2); the
+		// held session still names the owner, so only the kind refuses.
+		support := scope.WithActor(ctx, scope.Actor{Kind: scope.Support, ID: scope.ActorID(operator)})
+		if e = service.Unlink(support, "idp", "subject"); e == nil {
 			t.Fatal("support mutation")
 		}
-		if _, e = service.SignIn(ctx, identity, policy); e == nil {
+		if _, e = service.SignIn(support, identity, policy); e == nil {
 			t.Fatal("support SSO")
 		}
 		sess.id = member.ID

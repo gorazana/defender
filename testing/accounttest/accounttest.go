@@ -39,6 +39,9 @@ var (
 // through Defender's sign-in route.
 func Owner(t *testing.T, app foundation.Application, tenant scope.TenantID, host, email, password string) *featuretest.Client {
 	t.Helper()
+	// Links mailed to email before this invitation (another tenant's, for
+	// the same address) are not this one's.
+	earlier := len(links(t, app, email, invitationLink))
 	ctx, release := enter(t, app, tenant)
 	accounts, err := app.Make(coresecurity.AccountsBinding)
 	if err != nil {
@@ -50,7 +53,7 @@ func Owner(t *testing.T, app foundation.Application, tenant scope.TenantID, host
 	if err != nil {
 		t.Fatalf("accounttest.Owner: invite %s: %v", email, err)
 	}
-	return Accept(t, app, host, email, password)
+	return accept(t, app, host, email, password, earlier)
 }
 
 // enter puts tenant in scope through tenancy.Tenants.Enter (Tenancy's,
@@ -77,7 +80,14 @@ func enter(t *testing.T, app foundation.Application, tenant scope.TenantID) (con
 // Defender's sign-in route.
 func Accept(t *testing.T, app foundation.Application, host, email, password string) *featuretest.Client {
 	t.Helper()
-	token := captured(t, app, email, invitationLink)
+	return accept(t, app, host, email, password, 0)
+}
+
+// accept is Accept with the invitation taken from the mails to email after
+// the first earlier ones.
+func accept(t *testing.T, app foundation.Application, host, email, password string, earlier int) *featuretest.Client {
+	t.Helper()
+	token := captured(t, app, email, invitationLink, earlier)
 	client := featuretest.New(t, app.MakeRoute(), host)
 	client.Status("GET", "/invitation/"+token, "text/html")
 	client.JSON("POST", "/invitation/"+token, map[string]any{"password": password, "password_confirmation": password}, 200)
@@ -105,35 +115,46 @@ func ResetPassword(t *testing.T, app foundation.Application, host, email, passwo
 	t.Helper()
 	client := featuretest.New(t, app.MakeRoute(), host)
 	client.Status("GET", "/forgot-password", "text/html")
+	earlier := len(links(t, app, email, resetLink))
 	client.JSON("POST", "/api/forgot-password", map[string]any{"email": email}, 200)
-	token := captured(t, app, email, resetLink)
+	token := captured(t, app, email, resetLink, earlier)
 	client.Status("GET", "/reset-password/"+token, "text/html")
 	client.JSON("POST", "/api/reset-password/"+token, map[string]any{"password": password, "password_confirmation": password}, 200)
 }
 
-// captured waits for the latest mail to email carrying link and returns its
-// token.
-func captured(t *testing.T, app foundation.Application, email string, link *regexp.Regexp) string {
+// captured waits for the latest mail to email carrying link, after the
+// first earlier such mails, and returns its token.
+func captured(t *testing.T, app foundation.Application, email string, link *regexp.Regexp, earlier int) string {
 	t.Helper()
-	value, err := app.Make(corecontracts.MailerBinding)
-	log, ok := value.(corecontracts.MailLog)
-	if err != nil || !ok {
-		t.Fatalf("accounttest: the application's mailer (%T, %v) does not capture mail; install one with browsertest.Configure or a corecontracts.MailLog transport", value, err)
-	}
 	deadline := time.Now().Add(MailWait)
 	for {
-		sent := log.Sent()
-		for i := len(sent) - 1; i >= 0; i-- {
-			if sent[i].To != email {
-				continue
-			}
-			if match := link.FindStringSubmatch(sent[i].Text); match != nil {
-				return match[1]
-			}
+		if tokens := links(t, app, email, link); len(tokens) > earlier {
+			return tokens[len(tokens)-1]
 		}
 		if time.Now().After(deadline) {
 			t.Fatalf("accounttest: no mail to %s with a %s link was captured", email, link)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
+}
+
+// links lists the tokens of the captured mails to email carrying link, oldest
+// first.
+func links(t *testing.T, app foundation.Application, email string, link *regexp.Regexp) []string {
+	t.Helper()
+	value, err := app.Make(corecontracts.MailerBinding)
+	log, ok := value.(corecontracts.MailLog)
+	if err != nil || !ok {
+		t.Fatalf("accounttest: the application's mailer (%T, %v) does not capture mail; install one with browsertest.Configure or a corecontracts.MailLog transport", value, err)
+	}
+	var tokens []string
+	for _, mail := range log.Sent() {
+		if mail.To != email {
+			continue
+		}
+		if match := link.FindStringSubmatch(mail.Text); match != nil {
+			tokens = append(tokens, match[1])
+		}
+	}
+	return tokens
 }

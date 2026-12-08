@@ -16,8 +16,8 @@ import (
 
 	accessfixture "app/tests/packages/access/feature/fixture"
 	"github.com/gorazana/core/facades"
-	"github.com/gorazana/core/http/featuretest"
 	"github.com/gorazana/defender/database/entities"
+	"github.com/gorazana/defender/testing/accounttest"
 )
 
 const password = "Local-admin-password-734!"
@@ -55,8 +55,7 @@ func TestRoleIDsAboveTwoToThe53RoundTripExactly(t *testing.T) {
 		values[i] = strconv.FormatUint(uint64(id), 10)
 	}
 
-	admin := featuretest.New(t, app.MakeRoute(), "localhost")
-	admin.Login("admin@example.test", password)
+	admin := accounttest.SignIn(t, app, "localhost", "admin@example.test", password)
 
 	// The create form offers each role by its exact decimal value.
 	drawer, _ := admin.Page("/admin/users/create").Props["drawer"].(map[string]any)
