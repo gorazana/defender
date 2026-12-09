@@ -429,6 +429,10 @@ export interface PendingInvitationView {
   email: string;
   issuedAt: string;
   expiresAt: string;
+  /**
+   * Mailed: the issuing call emailed the link (ADR-23 R64.3 §4).
+   */
+  mailed: boolean;
   viewUrl: string;
   /**
    * NewLinkAction issues a new link (every earlier one stops working);
@@ -579,6 +583,11 @@ export interface UserViewData {
    */
   resetLinkAction?: string;
   cancelResetAction?: string;
+  /**
+   * ResetMailed: the pending reset link was emailed (ADR-23 R64.3 §4);
+   * meaningful only with CancelResetAction.
+   */
+  resetMailed?: boolean;
   /**
    * ResetTwoFactorAction turns off the account's two-step verification.
    */

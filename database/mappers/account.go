@@ -14,11 +14,11 @@ func millis(at time.Time) int64 { return at.UTC().UnixMilli() }
 func fromMillis(ms int64) time.Time { return time.UnixMilli(ms).UTC() }
 
 func AccountTokenToColumns(t contracts.AccountToken) entities.AccountTokenColumns {
-	return entities.AccountTokenColumns{ID: t.ID, UserID: t.UserID, Purpose: t.Purpose, Email: t.Email, TokenHash: t.Hash, ExpiresAt: millis(t.ExpiresAt), CreatedAt: millis(t.CreatedAt)}
+	return entities.AccountTokenColumns{ID: t.ID, UserID: t.UserID, Purpose: t.Purpose, Email: t.Email, TokenHash: t.Hash, ExpiresAt: millis(t.ExpiresAt), CreatedAt: millis(t.CreatedAt), Mailed: t.Mailed}
 }
 
 func AccountTokenToDomain(c entities.AccountTokenColumns) contracts.AccountToken {
-	return contracts.AccountToken{ID: c.ID, UserID: c.UserID, Purpose: c.Purpose, Email: c.Email, Hash: c.TokenHash, ExpiresAt: fromMillis(c.ExpiresAt), CreatedAt: fromMillis(c.CreatedAt)}
+	return contracts.AccountToken{ID: c.ID, UserID: c.UserID, Purpose: c.Purpose, Email: c.Email, Hash: c.TokenHash, ExpiresAt: fromMillis(c.ExpiresAt), CreatedAt: fromMillis(c.CreatedAt), Mailed: c.Mailed}
 }
 
 // AccountTokenEntity is the landlord row (tenant 0) or the tenant's row.

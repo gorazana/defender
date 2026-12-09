@@ -261,9 +261,14 @@ export function UserDrawer({ drawer, closeUrl }: UserDrawerProps) {
                 </Button>
               )}
               {viewProps.cancelResetAction && (
-                <Button type="button" emphasis="ghost" onClick={() => postLink(viewProps.cancelResetAction)}>
-                  {t('access.cancel_reset_link')}
-                </Button>
+                <>
+                  <Button type="button" emphasis="ghost" onClick={() => postLink(viewProps.cancelResetAction)}>
+                    {t('access.cancel_reset_link')}
+                  </Button>
+                  <span className="ui-help">
+                    {t('access.reset_link_pending')} · {t(viewProps.resetMailed ? 'access.link_emailed' : 'access.link_not_emailed')}
+                  </span>
+                </>
               )}
               {viewProps.canChangeStatus && (
                 <Button

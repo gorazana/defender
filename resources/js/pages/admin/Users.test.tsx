@@ -452,15 +452,35 @@ describe('Users Page', () => {
     await waitFor(() => expect(router.post).toHaveBeenCalledWith('/admin/users/2/reset-link', { return: '/admin/users' }))
   })
 
+  it('says whether a pending reset link was emailed', () => {
+    for (const [resetMailed, label] of [[true, /· Emailed/], [false, /· Not emailed/]] as const) {
+      const { unmount } = render(<ConfirmProvider><Users {...defaultProps} drawer={{ kind: 'view', title: 'Office Clerk', subtitle: '', closeUrl: '/admin/users', view: {
+        id: 2, name: 'Office Clerk', email: 'clerk@example.test', status: 'active', active: true,
+        createdAt: '', updatedAt: '', createdAtIso: '', updatedAtIso: '', roles: [],
+        effective: [], directPermissions: [], directCount: 0, manageable: true, canEdit: false,
+        canChangeStatus: false, canDelete: false, editUrl: '', statusAction: '', deleteAction: '',
+        resetLinkAction: '/admin/users/2/reset-link', cancelResetAction: '/admin/users/2/reset-link/cancel', resetMailed,
+      } }} /></ConfirmProvider>)
+      expect(screen.getByText(label)).toHaveTextContent('Reset link pending')
+      unmount()
+    }
+  })
+
   it('shows an issued link once with its account and lists pending invitations without links', () => {
     render(<ConfirmProvider><Users {...defaultProps}
       linkReveal={{ name: 'Office Clerk', email: 'clerk@example.test', purpose: 'invitation', url: 'http://localhost/invitation/Synthetic7Token9x', expiresAt: '2026-12-15T10:00:00Z', mailed: false }}
-      invitations={[{ id: 2, key: '2', name: 'Office Clerk', email: 'clerk@example.test', issuedAt: '2026-12-08T10:00:00Z', expiresAt: '2026-12-15T10:00:00Z', viewUrl: '/admin/users/2', newLinkAction: '/admin/users/2/invitation', withdrawAction: '/admin/users/2/invitation/withdraw' }]} /></ConfirmProvider>)
+      invitations={[
+        { id: 2, key: '2', name: 'Office Clerk', email: 'clerk@example.test', issuedAt: '2026-12-08T10:00:00Z', expiresAt: '2026-12-15T10:00:00Z', mailed: false, viewUrl: '/admin/users/2', newLinkAction: '/admin/users/2/invitation', withdrawAction: '/admin/users/2/invitation/withdraw' },
+        { id: 3, key: '3', name: 'Mailed Clerk', email: 'mailed@example.test', issuedAt: '2026-12-08T10:00:00Z', expiresAt: '2026-12-15T10:00:00Z', mailed: true, viewUrl: '/admin/users/3' },
+      ]} /></ConfirmProvider>)
     const reveal = screen.getByRole('region', { name: 'Invitation link — shown once' })
     expect(within(reveal).getByText('Office Clerk · clerk@example.test')).toBeInTheDocument()
     expect(within(reveal).getByText('http://localhost/invitation/Synthetic7Token9x')).toHaveAttribute('data-one-time-secret')
     const pending = screen.getByRole('region', { name: 'Pending invitations' })
     expect(within(pending).getByRole('button', { name: 'New link' })).toBeInTheDocument()
+    // Each pending invitation says whether it was emailed (ADR-23 R64.3 §4).
+    expect(within(pending).getByText('Office Clerk').closest('tr')).toHaveTextContent('Not emailed')
+    expect(within(pending).getByText('Mailed Clerk').closest('tr')).toHaveTextContent(/· Emailed/)
     expect(within(pending).getByRole('button', { name: 'Withdraw invitation' })).toBeInTheDocument()
     expect(pending).not.toHaveTextContent('Synthetic7Token9x')
   })

@@ -19,6 +19,7 @@ type AccountTokenColumns struct {
 	ExpiresAt int64  `gorm:"column:expires_at"`
 	UsedAt    *int64 `gorm:"column:used_at"`
 	CreatedAt int64  `gorm:"column:created_at;autoCreateTime:false"`
+	Mailed    bool   `gorm:"column:mailed"`
 }
 
 type AccountToken struct {

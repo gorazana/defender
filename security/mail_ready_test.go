@@ -13,6 +13,7 @@ import (
 	"github.com/gorazana/core/kernel/errs"
 	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/defender/contracts"
+	"github.com/gorazana/defender/database/repositories"
 	"github.com/gorazana/defender/internal/storetest"
 )
 
@@ -166,23 +167,81 @@ func TestInviteWithoutAnAddressWritesNothing(t *testing.T) {
 }
 
 // A Service actor (bearer API credential) never receives a link (ADR-23
-// R62.1): its invitation carries no URL and its Link calls are Forbidden.
+// R62.1) and creates no invitation (R64.3 §2): Invite is Forbidden with no
+// account written and no mail sent, and its Link calls are Forbidden.
 func TestServiceActorsReceiveNoLink(t *testing.T) {
 	storetest.Open(t, map[string]any{storetest.Env: "testing", corecontracts.MailerBinding: &logMailer{}})
 	sent := make(chan error, 4)
 	accounts := inviteAccounts(sent)
-	ctx := scope.With(context.Background(), scope.Scope{Tenant: 9, Actor: scope.Actor{ID: 5, Kind: scope.Service}})
-	link, err := accounts.Invite(ctx, coresecurity.Invitation{Name: "Member", Email: "member@example.test"})
-	if err != nil || link.URL != "" || link.Account == 0 || !link.Mailed {
-		t.Fatalf("service invite = %+v, %v", link, err)
+	service := scope.With(context.Background(), scope.Scope{Tenant: 9, Actor: scope.Actor{ID: 5, Kind: scope.Service}})
+	for _, inv := range []coresecurity.Invitation{
+		{Name: "Member", Email: "member@example.test"},
+		{Name: "Owner", Email: "owner@example.test", Owner: true},
+	} {
+		link, err := accounts.Invite(service, inv)
+		if errs.KindOf(err) != errs.Forbidden || errs.CodeOf(err) != "access.link.people_only" || link != (coresecurity.Link{}) {
+			t.Fatalf("service invite %s = %+v, %v", inv.Email, link, err)
+		}
+		if _, found, err := accounts.ByEmail(service, inv.Email); found || err != nil {
+			t.Fatalf("a service invite wrote %s: %v, %v", inv.Email, found, err)
+		}
+	}
+	person := scope.With(context.Background(), scope.Scope{Tenant: 9, Actor: scope.Actor{ID: 4, Kind: scope.User}})
+	link, err := accounts.Invite(person, coresecurity.Invitation{Name: "Member", Email: "member@example.test"})
+	if err != nil || link.URL == "" {
+		t.Fatalf("person invite = %+v, %v", link, err)
 	}
 	select {
 	case <-sent:
 	case <-time.After(5 * time.Second):
 		t.Fatal("invitation not sent")
 	}
-	_, err = accounts.Link(ctx, coresecurity.LinkRequest{Account: link.Account, Purpose: coresecurity.LinkInvitation})
-	if errs.KindOf(err) != errs.Forbidden || errs.CodeOf(err) != "access.link.people_only" {
-		t.Fatalf("service Link = %v", err)
+	select {
+	case err := <-sent:
+		t.Fatalf("a refused service invite sent mail: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	for _, purpose := range []coresecurity.LinkPurpose{coresecurity.LinkInvitation, coresecurity.LinkReset} {
+		_, err = accounts.Link(service, coresecurity.LinkRequest{Account: link.Account, Purpose: purpose})
+		if errs.KindOf(err) != errs.Forbidden || errs.CodeOf(err) != "access.link.people_only" {
+			t.Fatalf("service Link %s = %v", purpose, err)
+		}
+	}
+}
+
+// Each token records whether the call that issued it handed it to a
+// delivering mailer, and Pending reports it; a renewal lists the renewal's
+// value (ADR-23 R64.3 §4). Installation and tenant realms alike.
+func TestPendingReportsWhetherTheLinkWasMailed(t *testing.T) {
+	storetest.Open(t, map[string]any{storetest.Env: "testing", corecontracts.MailerBinding: &logMailer{}})
+	ready := false
+	sent := make(chan error, 8)
+	accounts := Accounts{Passwords: hasher{}, Sent: func(err error) { sent <- err }, Base: fixedBase, Ready: func(context.Context) bool { return ready }}
+	for _, tenant := range []scope.TenantID{0, 9} {
+		ctx := scope.With(context.Background(), scope.Scope{Tenant: tenant, Actor: scope.Actor{ID: 4, Kind: scope.User}})
+		mailed := func(want bool) {
+			t.Helper()
+			recovery, _, err := accounts.recovery(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pending, err := recovery.Pending(ctx, contracts.TokenInvite, repositories.AccountsByID)
+			if err != nil || len(pending) != 1 || pending[0].Mailed != want {
+				t.Fatalf("tenant %d: pending = %+v, %v; want one with Mailed %v", tenant, pending, err, want)
+			}
+		}
+		ready = false
+		link, err := accounts.Invite(ctx, coresecurity.Invitation{Name: "Member", Email: "member@example.test"})
+		if err != nil || link.Mailed {
+			t.Fatalf("tenant %d: unmailed invite = %+v, %v", tenant, link, err)
+		}
+		mailed(false)
+		ready = true
+		renewed, err := accounts.Link(ctx, coresecurity.LinkRequest{Account: link.Account, Purpose: coresecurity.LinkInvitation})
+		if err != nil || !renewed.Mailed {
+			t.Fatalf("tenant %d: mailed renewal = %+v, %v", tenant, renewed, err)
+		}
+		<-sent
+		mailed(true)
 	}
 }

@@ -653,8 +653,9 @@ func (c *AdminController) buildUserViewDrawer(ctx contractshttp.Context, actorID
 	}
 	if user.Active() && manageable && !isSelf && gate.Allows("access.users.reset_password", nil) {
 		viewData.ResetLinkAction = base + "/reset-link"
-		if c.resetPending(ctx, user.ID) {
+		if pending, mailed := c.resetPending(ctx, user.ID); pending {
 			viewData.CancelResetAction = base + "/reset-link/cancel"
+			viewData.ResetMailed = mailed
 		}
 	}
 	if user.TwoFactorAt != nil && manageable && !isSelf && gate.Allows("access.users.reset_mfa", nil) {
@@ -824,24 +825,25 @@ func (c *AdminController) pendingInvitations(ctx contractshttp.Context, view lis
 	for _, p := range pending {
 		base := idPath(usersPath+"/", p.User.ID, "")
 		out = append(out, props.PendingInvitationView{ID: p.User.ID, Key: idValue(p.User.ID), Name: p.User.Name, Email: p.User.Email,
-			IssuedAt: p.IssuedAt.UTC().Format(time.RFC3339), ExpiresAt: p.Expires.UTC().Format(time.RFC3339), ViewURL: view.At(base),
+			IssuedAt: p.IssuedAt.UTC().Format(time.RFC3339), ExpiresAt: p.Expires.UTC().Format(time.RFC3339), Mailed: p.Mailed, ViewURL: view.At(base),
 			NewLinkAction: base + "/invitation", WithdrawAction: base + "/invitation/withdraw"})
 	}
 	return out, nil
 }
 
-// resetPending reports whether the account has a pending reset link.
-func (c *AdminController) resetPending(ctx contractshttp.Context, id uint) bool {
-	pending, err := c.users.Pending(ctx, c.recovery, contracts.TokenReset)
+// resetPending reports whether the account has a pending reset link and
+// whether that link was emailed (ADR-23 R64.3 §4).
+func (c *AdminController) resetPending(ctx contractshttp.Context, id uint) (pending, mailed bool) {
+	links, err := c.users.Pending(ctx, c.recovery, contracts.TokenReset)
 	if err != nil {
-		return false
+		return false, false
 	}
-	for _, p := range pending {
+	for _, p := range links {
 		if p.User.ID == id {
-			return true
+			return true, p.Mailed
 		}
 	}
-	return false
+	return false, false
 }
 
 // ResetTwoFactor turns off another account's two-step verification so its

@@ -181,6 +181,9 @@ type AccountToken struct {
 	Hash      string
 	ExpiresAt time.Time
 	CreatedAt time.Time
+	// Mailed: the issuing call handed the link to a delivering mailer
+	// (ADR-23 R64.3 §4). Recorded at issue, never changed.
+	Mailed bool
 }
 
 // AccountTokens stores single-use tokens in the context's realm.

@@ -180,14 +180,16 @@ func (r *Recovery) sendText(ctx context.Context, to, subject, text string) {
 
 // issue stores a new token for the person unless the issue limit is
 // reached; the store checks the limit and inserts in one serialized step.
+// Such a token is only ever issued to be mailed.
 func (r *Recovery) issue(ctx context.Context, user *domain.User, purpose string, lifetime time.Duration) (string, error) {
-	secret, _, err := r.issueAt(ctx, user, purpose, lifetime)
+	secret, _, err := r.issueAt(ctx, user, purpose, lifetime, true)
 	return secret, err
 }
 
 // issueAt is issue that also returns the stored expiry (millisecond
-// precision, as it is stored).
-func (r *Recovery) issueAt(ctx context.Context, user *domain.User, purpose string, lifetime time.Duration) (string, time.Time, error) {
+// precision, as it is stored) and records whether the link is mailed
+// (ADR-23 R64.3 §4).
+func (r *Recovery) issueAt(ctx context.Context, user *domain.User, purpose string, lifetime time.Duration, mailed bool) (string, time.Time, error) {
 	now := r.now().Truncate(time.Millisecond)
 	secret, err := randomText(32)
 	if err != nil {
@@ -197,7 +199,7 @@ func (r *Recovery) issueAt(ctx context.Context, user *domain.User, purpose strin
 	if err != nil {
 		return "", time.Time{}, err
 	}
-	token := contracts.AccountToken{ID: id[:24], UserID: user.ID, Purpose: purpose, Email: user.Email, Hash: HashToken(secret), ExpiresAt: now.Add(lifetime), CreatedAt: now}
+	token := contracts.AccountToken{ID: id[:24], UserID: user.ID, Purpose: purpose, Email: user.Email, Hash: HashToken(secret), ExpiresAt: now.Add(lifetime), CreatedAt: now, Mailed: mailed}
 	issued, err := r.Tokens.Issue(ctx, token, now.Add(-IssueWindow), IssueLimit)
 	if err != nil {
 		return "", time.Time{}, err
@@ -223,7 +225,7 @@ func (r *Recovery) issueLink(ctx context.Context, user *domain.User, purpose str
 	if deliver == MailOnly && !ready {
 		return Link{}, ErrMailNotReady
 	}
-	secret, expires, err := r.issueAt(ctx, user, purpose, lifetime)
+	secret, expires, err := r.issueAt(ctx, user, purpose, lifetime, ready)
 	if err != nil {
 		return Link{}, err
 	}
@@ -311,12 +313,14 @@ func (r *Recovery) RevokeLinks(ctx context.Context, user *domain.User, purpose s
 	return true, nil
 }
 
-// PendingLink is an unused, unexpired link without its secret.
+// PendingLink is an unused, unexpired link without its secret. Mailed is
+// what the issuing call recorded (ADR-23 R64.3 §4).
 type PendingLink struct {
 	User     domain.User
 	Purpose  string
 	IssuedAt time.Time
 	Expires  time.Time
+	Mailed   bool
 }
 
 // PendingLinkLimit bounds one pending list (ADR-23 R62.2).
@@ -350,7 +354,7 @@ func (r *Recovery) Pending(ctx context.Context, purpose string, find func(contex
 		if (purpose == contracts.TokenInvite && user.Status != domain.StatusInvited) || (purpose == contracts.TokenReset && !user.Active()) {
 			continue
 		}
-		out = append(out, PendingLink{User: user, Purpose: purpose, IssuedAt: token.CreatedAt, Expires: token.ExpiresAt})
+		out = append(out, PendingLink{User: user, Purpose: purpose, IssuedAt: token.CreatedAt, Expires: token.ExpiresAt, Mailed: token.Mailed})
 	}
 	return out, nil
 }

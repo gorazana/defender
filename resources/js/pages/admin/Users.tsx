@@ -271,7 +271,7 @@ function UserDirectory({
               {
                 key: 'expiresAt',
                 label: t('access.status'),
-                render: (invitation) => t('access.invitation_expires', { date: new Date(invitation.expiresAt).toLocaleString() }),
+                render: (invitation) => `${t('access.invitation_expires', { date: new Date(invitation.expiresAt).toLocaleString() })} · ${t(invitation.mailed ? 'access.link_emailed' : 'access.link_not_emailed')}`,
               },
               {
                 key: 'actions',

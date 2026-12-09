@@ -53,7 +53,9 @@ type PendingInvitationView struct {
 	Email     string `json:"email"`
 	IssuedAt  string `json:"issuedAt"`
 	ExpiresAt string `json:"expiresAt"`
-	ViewURL   string `json:"viewUrl"`
+	// Mailed: the issuing call emailed the link (ADR-23 R64.3 §4).
+	Mailed  bool   `json:"mailed"`
+	ViewURL string `json:"viewUrl"`
 	// NewLinkAction issues a new link (every earlier one stops working);
 	// WithdrawAction deletes the invited account. Empty when the viewer may
 	// not manage this account.
@@ -210,6 +212,9 @@ type UserViewData struct {
 	// CancelResetAction withdraws its pending reset link.
 	ResetLinkAction   string `json:"resetLinkAction,omitempty"`
 	CancelResetAction string `json:"cancelResetAction,omitempty"`
+	// ResetMailed: the pending reset link was emailed (ADR-23 R64.3 §4);
+	// meaningful only with CancelResetAction.
+	ResetMailed bool `json:"resetMailed,omitempty"`
 	// ResetTwoFactorAction turns off the account's two-step verification.
 	ResetTwoFactorAction string `json:"resetTwoFactorAction,omitempty"`
 	// Person is the account's person record, when a module keeps people

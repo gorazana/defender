@@ -327,9 +327,12 @@ func peopleOnly(ctx context.Context) bool {
 // Invite creates an invited account in the realm in scope and issues its
 // first invitation link (ADR-23 R43, R59.2, R62.2). The link's address is
 // resolved before anything is written; it is mailed when MailReady. A
-// Service actor's invitation is created and mailed, but its result carries
-// no link.
+// Service actor creates no invitation (ADR-23 R64.3 §2): it is refused
+// errs.Forbidden access.link.people_only before anything is written.
 func (a Accounts) Invite(ctx context.Context, inv coresecurity.Invitation) (coresecurity.Link, error) {
+	if !peopleOnly(ctx) {
+		return coresecurity.Link{}, errs.New(errs.Forbidden, "access.link.people_only", "access.access_forbidden")
+	}
 	name := coredomain.CleanName(inv.Name)
 	email := strings.ToLower(strings.TrimSpace(inv.Email))
 	switch {
@@ -375,7 +378,9 @@ func (a Accounts) Invite(ctx context.Context, inv coresecurity.Invitation) (core
 }
 
 // Pending lists the realm's pending links of purpose, oldest first, without
-// their secrets (at most usecases.PendingLinkLimit).
+// their secrets (at most usecases.PendingLinkLimit). Each token records
+// whether it was mailed (ADR-23 R64.3 §4); PendingLink.Mailed carries it once
+// the core pin has that field.
 func (a Accounts) Pending(ctx context.Context, purpose coresecurity.LinkPurpose) ([]coresecurity.PendingLink, error) {
 	token, err := tokenPurpose(purpose)
 	if err != nil {
