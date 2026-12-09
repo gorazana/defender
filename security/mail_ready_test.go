@@ -245,3 +245,30 @@ func TestPendingReportsWhetherTheLinkWasMailed(t *testing.T) {
 		mailed(true)
 	}
 }
+
+// A tenant may have several owners (ADR-23 R64.3 §3): a second owner
+// invitation succeeds while the first is pending, both are listed as
+// owners, and only an address already in the tenant is Conflict.
+func TestATenantHasSeveralOwners(t *testing.T) {
+	storetest.Open(t, map[string]any{storetest.Env: "testing", corecontracts.MailerBinding: &logMailer{}})
+	accounts := inviteAccounts(make(chan error, 8))
+	ctx := scope.With(context.Background(), scope.Scope{Tenant: 9, Actor: scope.Actor{ID: 4, Kind: scope.User}})
+	first, err := accounts.Invite(ctx, coresecurity.Invitation{Name: "First", Email: "first@example.test", Owner: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := accounts.Invite(ctx, coresecurity.Invitation{Name: "Second", Email: "second@example.test", Owner: true})
+	if err != nil || second.Account == first.Account {
+		t.Fatalf("second owner = %+v, %v", second, err)
+	}
+	pending, err := accounts.Pending(ctx, coresecurity.LinkInvitation)
+	if err != nil || len(pending) != 2 || !pending[0].Owner || !pending[1].Owner {
+		t.Fatalf("pending owners = %+v, %v", pending, err)
+	}
+	if _, err := accounts.Invite(ctx, coresecurity.Invitation{Name: "Other", Email: "FIRST@example.test", Owner: true}); errs.KindOf(err) != errs.Conflict {
+		t.Fatalf("an address already in the tenant = %v; want Conflict", err)
+	}
+	if account, found, err := accounts.ByEmail(ctx, "first@example.test"); err != nil || !found || account.Name != "First" || !account.Owner {
+		t.Fatalf("the first owner changed: %+v, %v, %v", account, found, err)
+	}
+}
