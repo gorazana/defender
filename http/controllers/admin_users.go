@@ -916,7 +916,7 @@ func (c *AdminController) WithdrawInvitation(ctx contractshttp.Context) contract
 	if err != nil {
 		return failure(ctx, err, view.URL(), view.URL(), nil)
 	}
-	record(ctx, "user.deleted", corecontracts.AuditSuccess, "user", user.ID, user.Name, userChanges(user, &domain.User{}), map[string]string{"reason": "invitation_withdrawn"})
+	// The link use case audited access.link.revoked and access.user.deleted.
 	unlinkPerson(ctx, user.ID, realmAccount(ctx))
 	return done(ctx, contractshttp.StatusOK, tr(ctx, "invitation_withdrawn", map[string]any{"name": user.Name}), view.URL(), nil)
 }

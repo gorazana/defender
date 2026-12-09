@@ -124,7 +124,13 @@ func AuditLink(ctx context.Context, event usecases.LinkEvent) {
 	if event.SessionsEnded {
 		metadata["sessions_ended"] = "true"
 	}
+	subject := strconv.FormatUint(uint64(event.User.ID), 10)
 	corehttp.Audit(ctx, corecontracts.AuditEvent{Type: "access.link." + event.Action, Module: "access", Action: "link." + event.Action,
-		Outcome: corecontracts.AuditSuccess, SubjectKind: "user", SubjectID: strconv.FormatUint(uint64(event.User.ID), 10),
-		SubjectLabel: event.User.Name, Metadata: metadata})
+		Outcome: corecontracts.AuditSuccess, SubjectKind: "user", SubjectID: subject, SubjectLabel: event.User.Name, Metadata: metadata})
+	// A withdrawn invitation deletes the invited account (R62.5).
+	if event.Action == "revoked" && event.Purpose == contracts.TokenInvite {
+		corehttp.Audit(ctx, corecontracts.AuditEvent{Type: "access.user.deleted", Module: "access", Action: "user.deleted",
+			Outcome: corecontracts.AuditSuccess, SubjectKind: "user", SubjectID: subject, SubjectLabel: event.User.Name,
+			Metadata: map[string]string{"reason": "invitation_withdrawn"}})
+	}
 }
