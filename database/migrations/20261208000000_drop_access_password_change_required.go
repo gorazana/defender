@@ -37,7 +37,18 @@ func (*DropPasswordChangeRequired) Up() error {
 	})
 }
 
-func (*DropPasswordChangeRequired) Down() error { return nil }
+// Down restores the column with every account unflagged (the discarded
+// secrets are never brought back), so that rolling back
+// 20261125000000_add_access_password_change_required can drop it again.
+func (*DropPasswordChangeRequired) Down() error {
+	s := facades.Schema()
+	if s.HasColumn("users", "password_change_required") {
+		return nil
+	}
+	return s.Table("users", func(table schema.Blueprint) {
+		table.Boolean("password_change_required").Default(false)
+	})
+}
 
 // ForgetAdminKnownPasswords gives every account of users flagged
 // password_change_required the hash of its own discarded random secret and
