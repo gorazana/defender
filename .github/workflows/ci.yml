@@ -54,7 +54,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: gorazana/tenancy
-          ref: b1698f6f66191da183fee28d08fae86c48cd036e
+          ref: 6f0792e361a6fdd1f690e5c824fb77d71b656db9
           path: tenancy
           token: ${{ secrets.GORAZANA_CI_TOKEN || secrets.GORAZANA_READ_TOKEN || github.token }}
           persist-credentials: false
@@ -197,7 +197,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: gorazana/tenancy
-          ref: b1698f6f66191da183fee28d08fae86c48cd036e
+          ref: 6f0792e361a6fdd1f690e5c824fb77d71b656db9
           path: tenancy
           token: ${{ secrets.GORAZANA_CI_TOKEN || secrets.GORAZANA_READ_TOKEN || github.token }}
           persist-credentials: false
