@@ -251,7 +251,8 @@ func TestPendingReportsWhetherTheLinkWasMailed(t *testing.T) {
 // owners, and only an address already in the tenant is Conflict.
 func TestATenantHasSeveralOwners(t *testing.T) {
 	storetest.Open(t, map[string]any{storetest.Env: "testing", corecontracts.MailerBinding: &logMailer{}})
-	accounts := inviteAccounts(make(chan error, 8))
+	sent := make(chan error, 8)
+	accounts := inviteAccounts(sent)
 	ctx := scope.With(context.Background(), scope.Scope{Tenant: 9, Actor: scope.Actor{ID: 4, Kind: scope.User}})
 	first, err := accounts.Invite(ctx, coresecurity.Invitation{Name: "First", Email: "first@example.test", Owner: true})
 	if err != nil {
@@ -260,6 +261,18 @@ func TestATenantHasSeveralOwners(t *testing.T) {
 	second, err := accounts.Invite(ctx, coresecurity.Invitation{Name: "Second", Email: "second@example.test", Owner: true})
 	if err != nil || second.Account == first.Account {
 		t.Fatalf("second owner = %+v, %v", second, err)
+	}
+	// Both invitations are mailed in the background; wait for them so no
+	// send outlives this test's application.
+	for range 2 {
+		select {
+		case err := <-sent:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("invitation not sent")
+		}
 	}
 	pending, err := accounts.Pending(ctx, coresecurity.LinkInvitation)
 	if err != nil || len(pending) != 2 || !pending[0].Owner || !pending[1].Owner {
