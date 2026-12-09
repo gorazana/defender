@@ -120,9 +120,7 @@ func TestPrunePermissionsRemovesOneModuleOnly(t *testing.T) {
 	run := time.Now().UnixNano() % 1000000000
 	var tenants []uint
 	for _, slug := range []string{fmt.Sprintf("prune-one-%d", run), fmt.Sprintf("prune-two-%d", run)} {
-		tenant := featuretest.ID(browser.JSON("POST", "/api/admin/tenants", map[string]any{"name": slug, "slug": slug}, 201)["tenant"])
-		// The owner's invitation links to the organisation's host.
-		browser.JSON("POST", fmt.Sprintf("/api/admin/tenants/%d/domains", tenant), map[string]any{"host": slug + ".example.test"}, 204)
+		tenant := featuretest.ID(browser.JSON("POST", "/api/admin/tenants", map[string]any{"name": slug, "slug": slug, "host": slug + ".example.test"}, 201)["tenant"])
 		if err := app.MakeArtisan().Call(fmt.Sprintf("tenant:migrate --tenant=%d", tenant)); err != nil {
 			t.Fatal(err)
 		}

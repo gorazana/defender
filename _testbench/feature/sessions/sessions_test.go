@@ -184,8 +184,7 @@ func TestSessionsAndInvitations(t *testing.T) {
 	// Tenant: an administrator invites a person by email.
 	platform := browser("localhost")
 	signIn(t, platform, "platform@example.test", "Changed-sessions-fixture-55!")
-	tenant := featuretest.ID(platform.JSON("POST", "/api/admin/tenants", map[string]any{"name": "Northwind", "slug": "northwind"}, 201)["tenant"])
-	platform.JSON("POST", fmt.Sprintf("/api/admin/tenants/%d/domains", tenant), map[string]any{"host": "northwind.example.test"}, 204)
+	tenant := featuretest.ID(platform.JSON("POST", "/api/admin/tenants", map[string]any{"name": "Northwind", "slug": "northwind", "host": "northwind.example.test"}, 201)["tenant"])
 	if err := app.MakeArtisan().Call(fmt.Sprintf("tenant:migrate --tenant=%d", tenant)); err != nil {
 		t.Fatal(err)
 	}

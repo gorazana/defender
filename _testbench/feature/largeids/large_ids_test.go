@@ -16,7 +16,6 @@ import (
 
 	accessfixture "app/tests/packages/access/feature/fixture"
 	"github.com/gorazana/core/facades"
-	"github.com/gorazana/defender/database/entities"
 	"github.com/gorazana/defender/testing/accounttest"
 )
 
@@ -41,6 +40,8 @@ func TestRoleIDsAboveTwoToThe53RoundTripExactly(t *testing.T) {
 		}
 	}
 
+	// The roles live in the seeded administrator's realm (ADR-23 R63.1).
+	accounts := accessfixture.AccountRealm(t, app)
 	// Two distinct IDs that are not safe JavaScript integers.
 	large := []uint{1080863910568919041, 4611686018427387903}
 	values := make([]string, len(large))
@@ -48,9 +49,10 @@ func TestRoleIDsAboveTwoToThe53RoundTripExactly(t *testing.T) {
 		if id <= 1<<53 {
 			t.Fatalf("test ID %d is a safe integer", id)
 		}
-		role := entities.Role{ID: id, Name: "large-" + strconv.Itoa(i), DisplayName: "Large role " + strconv.Itoa(i)}
-		if err := app.MakeOrm().Query().Create(&role); err != nil {
-			t.Fatal(err)
+		if accounts.Served {
+			accounts.Exec(t, "INSERT INTO %s (id, name, display_name) VALUES (?, ?, ?)", []string{"roles"}, id, "large-"+strconv.Itoa(i), "Large role "+strconv.Itoa(i))
+		} else {
+			accounts.Exec(t, "INSERT INTO %s (tenant_id, id, name, display_name, description, created_at, updated_at) VALUES (?, ?, ?, ?, '', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)", []string{"roles"}, accounts.Tenant, id, "large-"+strconv.Itoa(i), "Large role "+strconv.Itoa(i))
 		}
 		values[i] = strconv.FormatUint(uint64(id), 10)
 	}
@@ -76,13 +78,13 @@ func TestRoleIDsAboveTwoToThe53RoundTripExactly(t *testing.T) {
 	// assign exactly the two submitted roles.
 	body := url.Values{"name": {"Form Person"}, "email": {"form@example.test"}, "password": {password}, "password_confirmation": {password}, "roles[]": values}
 	admin.Send("POST", "/admin/users", strings.NewReader(body.Encode()), "application/x-www-form-urlencoded", "", 303)
-	assertRoles(t, "form@example.test", large)
+	assertRoles(t, accounts, "form@example.test", large)
 
 	encoded, _ := json.Marshal(map[string]any{"name": "Json Person", "email": "json@example.test", "password": password, "password_confirmation": password, "roles": values, "permissions": []string{}})
 	admin.Headers["X-Inertia"] = "true"
 	admin.Send("POST", "/admin/users", bytes.NewReader(encoded), "application/json", "", 303)
 	delete(admin.Headers, "X-Inertia")
-	assertRoles(t, "json@example.test", large)
+	assertRoles(t, accounts, "json@example.test", large)
 
 	// Role rows carry the same exact strings for selection and bulk ids.
 	found := false
@@ -101,19 +103,12 @@ func TestRoleIDsAboveTwoToThe53RoundTripExactly(t *testing.T) {
 	}
 }
 
-func assertRoles(t *testing.T, email string, want []uint) {
+func assertRoles(t *testing.T, accounts accessfixture.Realm, email string, want []uint) {
 	t.Helper()
-	var user entities.User
-	if err := facades.Orm().Query().Where("email = ?", email).FirstOrFail(&user); err != nil {
-		t.Fatalf("%s not created: %v", email, err)
-	}
-	var links []entities.RoleUser
-	if err := facades.Orm().Query().Where("user_id = ?", user.ID).Find(&links); err != nil {
-		t.Fatal(err)
-	}
-	got := make([]uint, 0, len(links))
-	for _, link := range links {
-		got = append(got, link.RoleID)
+	user := accounts.Account(t, email)
+	got := make([]uint, 0, len(user.Roles))
+	for _, role := range user.Roles {
+		got = append(got, role.ID)
 	}
 	sort.Slice(got, func(i, j int) bool { return got[i] < got[j] })
 	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {

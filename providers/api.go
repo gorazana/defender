@@ -15,7 +15,6 @@ func registerAPIRules(r extension.Registrar) {
 		pipeline.RouteRule{Public: true, Method: "POST", Path: "/api/login"},
 		pipeline.RouteRule{Public: true, Method: "POST", Path: "/api/login/two-factor"},
 		pipeline.RouteRule{Public: true, Method: "POST", Path: "/api/logout"},
-		pipeline.RouteRule{Method: "POST", Path: "/api/password/change"},
 		pipeline.RouteRule{Method: "GET", Path: "/api/me"},
 		pipeline.RouteRule{Method: "GET", Path: "/api/account/external-identities"},
 		pipeline.RouteRule{Method: "DELETE", Path: "/api/account/external-identities"},

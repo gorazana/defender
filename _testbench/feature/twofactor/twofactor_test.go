@@ -228,8 +228,7 @@ func TestTwoFactor(t *testing.T) {
 	resumed.JSON("GET", "/api/me", nil, 200)
 
 	// Tenant: the realm requires two-step verification.
-	tenant := featuretest.ID(platform.JSON("POST", "/api/admin/tenants", map[string]any{"name": "Northwind", "slug": "northwind"}, 201)["tenant"])
-	platform.JSON("POST", fmt.Sprintf("/api/admin/tenants/%d/domains", tenant), map[string]any{"host": "northwind.example.test"}, 204)
+	tenant := featuretest.ID(platform.JSON("POST", "/api/admin/tenants", map[string]any{"name": "Northwind", "slug": "northwind", "host": "northwind.example.test"}, 201)["tenant"])
 	if err := app.MakeArtisan().Call(fmt.Sprintf("tenant:migrate --tenant=%d", tenant)); err != nil {
 		t.Fatal(err)
 	}

@@ -245,7 +245,7 @@
   "mail_ignore": "Si vous n’êtes pas à l’origine de cette demande, ignorez cet e-mail.",
   "mail_invite_body": "Vous avez été invité sur {name}. Ouvrez ce lien dans les sept jours pour choisir votre mot de passe :",
   "mail_invite_subject": "Vous êtes invité sur {name}",
-  "mail_reset_body": "Quelqu’un a demandé la réinitialisation du mot de passe de votre compte {name}. Ouvrez ce lien dans l’heure pour en choisir un nouveau :",
+  "mail_reset_body": "Quelqu’un a demandé la réinitialisation du mot de passe de votre compte {name}. Ouvrez ce lien dans les 24 heures pour en choisir un nouveau :",
   "mail_reset_subject": "Réinitialiser votre mot de passe {name}",
   "mail_verify_body": "Ouvrez ce lien dans les 24 heures pour confirmer cette adresse pour votre compte {name} :",
   "mail_verify_subject": "Vérifiez votre adresse e-mail {name}",

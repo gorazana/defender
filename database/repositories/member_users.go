@@ -2,7 +2,6 @@ package repositories
 
 import (
 	"context"
-	"errors"
 	"time"
 
 	frameworkdb "github.com/goravel/framework/database/db"
@@ -331,7 +330,7 @@ func replaceAccess(tx coredatabase.Tx, id uint, a contracts.UserAccess) error {
 			return err
 		}
 		if !found {
-			return errors.New("tenant grant target does not exist")
+			return contracts.ErrRoleNotFound
 		}
 		roles = append(roles, entities.MemberRoleUser{Owned: coredatabase.Owned{TenantID: tx.Tenant()}, RoleID: grant, UserID: id})
 	}
@@ -348,7 +347,7 @@ func replaceAccess(tx coredatabase.Tx, id uint, a contracts.UserAccess) error {
 			return err
 		}
 		if !found {
-			return errors.New("tenant grant target does not exist")
+			return contracts.ErrPermissionNotFound
 		}
 		permissions = append(permissions, entities.MemberPermissionUser{Owned: coredatabase.Owned{TenantID: tx.Tenant()}, PermissionID: grant, UserID: id})
 	}

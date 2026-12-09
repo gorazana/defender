@@ -96,9 +96,8 @@ func Run(t *testing.T, dsn string) {
 	identity := contracts.VerifiedExternalIdentity{Subject: "subject", Email: "owner@example.test", Name: "Owner", EmailVerified: true}
 	run := time.Now().UnixNano() % 1000000000
 	for _, slug := range []string{fmt.Sprintf("ext-one-%d", run), fmt.Sprintf("ext-two-%d", run)} {
-		tenant := featuretest.ID(browser.JSON("POST", "/api/admin/tenants", map[string]any{"name": slug, "slug": slug}, 201)["tenant"])
 		host := slug + ".example.test"
-		browser.JSON("POST", fmt.Sprintf("/api/admin/tenants/%d/domains", tenant), map[string]any{"host": host}, 204)
+		tenant := featuretest.ID(browser.JSON("POST", "/api/admin/tenants", map[string]any{"name": slug, "slug": slug, "host": host}, 201)["tenant"])
 		if e := app.MakeArtisan().Call(fmt.Sprintf("tenant:migrate --tenant=%d", tenant)); e != nil {
 			t.Fatal(e)
 		}
@@ -424,7 +423,7 @@ func Run(t *testing.T, dsn string) {
 		if e != nil {
 			t.Fatal(e)
 		}
-		if e = users.UpdatePassword(ctx, member.ID, hash, owner, false); e != nil {
+		if e = users.UpdatePassword(ctx, member.ID, hash, owner); e != nil {
 			t.Fatal(e)
 		}
 		if _, e = login.Execute(ctx, usecases.LoginInput{Email: member.Email, Password: password}); !errors.Is(e, usecases.ErrInvalidCredentials) {

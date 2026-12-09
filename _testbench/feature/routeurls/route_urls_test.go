@@ -9,7 +9,6 @@ import (
 	"github.com/gorazana/core/http/featuretest"
 	"github.com/gorazana/core/kernel/errs"
 	"github.com/gorazana/core/module"
-	"github.com/gorazana/defender/database/entities"
 	"github.com/gorazana/defender/testing/accounttest"
 )
 
@@ -76,16 +75,15 @@ func TestAccessRouteURLsAndCrossOwnerProps(t *testing.T) {
 	if account.Props["avatar_url"] != nil || actor["avatarUrl"] != nil {
 		t.Fatal("empty avatar version produced a URL", account.Props["avatar_url"], actor["avatarUrl"])
 	}
-	var user entities.User
-	if err := app.MakeOrm().Query().Where("email = ?", "route-owner@example.test").FirstOrFail(&user); err != nil {
-		t.Fatal(err)
+	accounts := accessfixture.AccountRealm(t, app)
+	user := accounts.Account(t, "route-owner@example.test")
+	if accounts.Served {
+		accounts.Exec(t, "UPDATE %s SET avatar_version = ? WHERE id = ?", []string{"users"}, "synthetic-version", user.ID)
+	} else {
+		accounts.Exec(t, "UPDATE %s SET avatar_version = ? WHERE tenant_id = ? AND id = ?", []string{"users"}, "synthetic-version", accounts.Tenant, user.ID)
 	}
-	result, err := app.MakeOrm().Query().Table("users").Where("id = ?", user.ID).Update("avatar_version", "synthetic-version")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if result.RowsAffected != 1 {
-		t.Fatalf("avatar fixture updated %d accounts", result.RowsAffected)
+	if n := accounts.Count(t, "users", "avatar_version = ?", "synthetic-version"); n != 1 {
+		t.Fatalf("avatar fixture updated %d accounts", n)
 	}
 	account = client.Page(urlFor("access.account.show", nil))
 	actor = account.Props["shell"].(map[string]any)["actor"].(map[string]any)

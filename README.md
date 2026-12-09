@@ -77,7 +77,7 @@ in `bootstrap/modules.go` like every other module.
 
 - Sign-in, sign-out, optional public registration and own-password change,
   for browsers and JSON clients.
-- Account recovery, email verification, invitations and temporary passwords.
+- Account recovery, email verification and one-time invitation and reset links.
 - Two-step verification with authenticator and recovery codes.
 - A session index per account, with sign-out of other browsers and nightly
   pruning.
@@ -166,7 +166,7 @@ token with any GET before the next write.
 | --- | --- |
 | `contracts` | Ports: user repository, password hashing, session, user directory, roles, permissions, sign-ins, plus repository errors |
 | `usecases` | Framework-independent operations: register, login, logout, current user, change password, recovery, devices, two-step verification, user and role administration |
-| `domain` | User data and rules, temporary passwords, TOTP, avatars; no Goravel or GORM |
+| `domain` | User data and rules, TOTP, avatars; no Goravel or GORM |
 | `database/entities`, `database/mappers`, `database/repositories` | ORM records, entity ↔ domain mappers and the port implementations |
 | `database/migrations` (and `tenant/`), `database/seeders`, `database/factories` | Schema, native seeders and test factories |
 | `security` | Goravel adapters: passwords, sessions, the tenant guard, mail, two-step verification, support actors |
@@ -340,46 +340,55 @@ Browser writes post a `return` field with the list URL. It is accepted only
 for the same list path. The response redirects there with a one-time
 confirmation, or back to the drawer with flashed safe input and field errors.
 
-### Temporary passwords
+### One-time account links (ADR-23 R62)
 
-Nobody chooses another person's password.
+No password is ever generated for, chosen by, stored readable for, or shown
+to anyone other than its owner. Administrators work only with one-time links.
 
-- Creating an account (unless invited) and an administrator's reset generate a
-  16-character password (`domain.GenerateTemporaryPassword`, `crypto/rand`,
-  no `0`, `O`, `1`, `l` or `I`) and set `password_change_required` on `users`
-  or `member_users`.
-- The value is shown once. Browsers get it through a session flash read by the
-  next users page (`oneTimeReveal`); JSON clients get it in the create or reset
-  response (`temporary_password`). It never appears in old input, errors,
-  notices, logs or audit records.
-- While the flag is set, the `access.password_change` middleware (a
-  `module.Definition.AfterSession` contribution) redirects pages to
-  `/password/change` and answers JSON session requests with 403 and
-  `reason: password_change_required`. Sign-in, the two-step challenge,
-  sign-out and the change form stay reachable. Bearer API tokens are not
-  affected.
-- Choosing a password on `/password/change`, on `/account` or through a
-  recovery link clears the flag. A reset rotates the credential stamp, so the
-  person's sessions end.
-- `AUTH_SEED_*` and `starter:init` accounts are never flagged.
+- **Every new account is invited.** Creating a user (`access.users.create`)
+  creates an `invited` account whose password is the hash of a discarded
+  secret, and issues an invitation link valid for seven days.
+- **Send reset link** (`access.users.reset_password`, granted by migration to
+  every holder of `access.users.update`) issues a reset link valid for 24
+  hours for an active account within the administrator's authority, never for
+  oneself (`access.link.self`). It is the same mechanism as "Forgot
+  password?" (`Recovery.IssueReset`, `MailOnly` for self-service,
+  `ShowAndMail` for administrators): a newer link of either entry point
+  invalidates the older ones, and completing it ends every session of the
+  account. Two-step verification stays required.
+- A link is shown **once**: browsers get it through a `corehttp.FlashSecret`
+  value read by the next users page of the same realm (`linkReveal`); JSON
+  clients get it in the issuing response only (`link`). It is also emailed
+  when `security.MailReady` (the R59.7.5 table) holds. It never appears in old
+  input, errors, notices, logs, audit records or the pending list.
+- Pending invitations are listed for holders of `access.users.invite` with
+  **New link** (every earlier link stops working) and **Withdraw** (the
+  invited account is deleted). A pending reset link can be cancelled.
+- A support session acts only within its session's grants, never on an
+  owner-standing account. A bearer API credential never receives a link
+  (`access.link.people_only`).
+- Audit: `access.link.issued`, `access.link.revoked` and
+  `access.link.redeemed`, with the purpose, expiry and whether it was mailed;
+  never the token or the URL.
+- Temporary passwords and forced password change (PWD-01) are gone. Accounts
+  still flagged `password_change_required` lose their administrator-known
+  password at the v0.9.0 migrations and need a reset link.
 
 ### Recovery, verification and invitations
 
 - `/forgot-password` answers every address the same way. An active account
-  receives a single-use reset link valid for one hour. `/reset-password/{token}`
+  receives a single-use reset link valid for 24 hours. `/reset-password/{token}`
   sets a new password once, revokes every session (credential stamp), marks
   the address verified and sends the `access.password_changed` security
   notice.
 - `/account/verification` sends a link valid for 24 hours.
   `/verify-email/{token}` confirms the address once, and only while the account
   still has it.
-- Administrators with `access.users.invite` can create an account with
-  "Invite by email" instead of a password. The account is `invited` and cannot
-  sign in. Its link is valid for seven days; `/invitation/{token}` lets the
-  person choose a password, which activates the account, verifies the address
-  and signs them in. The user drawer resends a pending invitation. Accounts
-  created by a Data import are invited the same way (the import's status
-  column applies only to existing accounts).
+- Every account an administrator creates is `invited` and cannot sign in.
+  Its link is valid for seven days; `/invitation/{token}` lets the person
+  choose a password, which activates the account, verifies the address and
+  signs them in. Accounts created by a Data import are invited by email only
+  (the import's status column applies only to existing accounts).
 - Tokens are 256-bit random values. Only their SHA-256 hash is stored, in
   `account_tokens` (landlord) or `member_account_tokens` (tenant, constrained
   by `tenant_id`). A new token withdraws the person's earlier unused ones;
@@ -405,7 +414,7 @@ them only through core ports, without importing Directory.
 - **Give access** (on Directory's person page) calls the core
   `MemberAccounts.InviteMember` port (`access.member_accounts`). It creates an
   `invited` account (no password is set or shown; the owner chooses one from
-  the emailed invitation, as for "Invite by email"), gives it the roles asked
+  the emailed invitation link), gives it the roles asked
   within the actor's own authority, links it to the person through
   `AccountPersonLinks` (bound by Directory) and audits `access.user.created`
   and `access.user.invited` with the person ID.
@@ -563,7 +572,7 @@ revocation, profile images and the `/admin/*` routes are not throttled.
 | --- | --- |
 | `access.login` | 20/minute per peer; 5/minute per peer and normalised email; 30 per 15 minutes per account across all peers |
 | `access.register` | 5/hour per peer |
-| `access.password` | 5/minute per peer and session (own password, temporary password, two-step setup) |
+| `access.password` | 5/minute per peer and session (own password, two-step setup) |
 | `access.two_factor` | 30/minute per peer |
 | `access.recovery` | 20 per 15 minutes per peer (reset, verification, invitation links) |
 
@@ -711,8 +720,6 @@ is a core route (`core.workspace.home`) that requires `core.home.view`.
 | GET | `/register` | `access.registration.create` | public; 404 when registration is off |
 | POST | `/register` | `access.registration.store` | public; 404 when off, `access.register` limit |
 | POST | `/logout` | `access.logout.store` | signed in |
-| GET | `/password/change` | `access.password_change.show` | signed in, temporary password |
-| POST | `/password/change` | `access.password_change.store` | signed in, temporary password |
 | GET | `/account` | `access.account.show` | signed in |
 | POST | `/account/password` | `access.account_password.update` | signed in; confirms the current password |
 | POST | `/account/verification` | `access.account_verification.store` | signed in |
@@ -773,13 +780,12 @@ What the pages offer:
 
 - **Users**: search, status and role filters, sort, page sizes, columns and
   density. The profile drawer shows status, last activity, roles and effective
-  access. The edit drawer covers details, status, roles, direct permissions
-  (`#access`) and password (`#password`).
-- **Create** sets roles and direct permissions and either generates a
-  temporary password (shown once) or sends an invitation. **Save** replaces
-  details, status and access. **Password** resets to a generated temporary
-  password (shown once) and ends the account's sessions. **Delete** removes the
-  account and its grants.
+  access, with **New link** and **Withdraw** for an invitation and **Send
+  reset link** for an active account. The edit drawer covers details, status,
+  roles and direct permissions (`#access`).
+- **Create** sets roles and direct permissions and invites the account; its
+  invitation link is shown once. **Save** replaces details, status and
+  access. **Delete** removes the account and its grants.
 - **Bulk users** takes `action` of `activate`, `deactivate` or `role:<id>` for
   `ids[]`. **Bulk roles** takes `action=delete` for `ids[]`, each checked like a
   single delete. **Delete** on a role removes the role and its assignments.
@@ -802,7 +808,6 @@ These use the session cookie and CSRF token like browser forms.
 | POST | `/api/login` | `access.api_login.store` | public |
 | POST | `/api/login/two-factor` | `access.api_login_two_factor.store` | held sign-in |
 | POST | `/api/logout` | `access.api_logout.store` | session |
-| POST | `/api/password/change` | `access.api_password_change.store` | signed in, temporary password |
 | GET | `/api/me` | `access.api_account.show` | signed in |
 | POST | `/api/forgot-password` | `access.api_password_recovery.store` | public |
 | POST | `/api/reset-password/{token}` | `access.api_password_reset.update` | link holder |
@@ -864,7 +869,7 @@ uses these shared commands:
 | `modules:apply` | Materializes each owner’s installation catalogue and runs module lifecycle hooks; grants nothing except explicit upgrade migrations |
 | `db:seed --seeder=AccessDatabaseSeeder` | Roles → seed account, in order |
 | `db:seed --seeder=AccessRoleSeeder` | Creates `administrator` and `member` and grants permissions |
-| `db:seed --seeder=AccessUserSeeder` | Creates the `AUTH_SEED_*` account if missing and gives it `administrator`; never changes an existing name or password |
+| `db:seed --seeder=AccessUserSeeder` | Creates the `AUTH_SEED_*` account if missing: an installation operator with `administrator` when a module other than core provides `tenancy.tenants`, otherwise the owner of the one tenant (ADR-23 R63.1); never changes an existing name, password or role |
 
 ```bash
 go run . artisan modules:apply

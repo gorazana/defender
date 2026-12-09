@@ -245,7 +245,7 @@
   "mail_ignore": "If you did not ask for this, you can ignore this email.",
   "mail_invite_body": "You have been invited to {name}. Open this link within seven days to choose your password:",
   "mail_invite_subject": "You are invited to {name}",
-  "mail_reset_body": "Someone asked to reset the password of your {name} account. Open this link within an hour to choose a new password:",
+  "mail_reset_body": "Someone asked to reset the password of your {name} account. Open this link within 24 hours to choose a new password:",
   "mail_reset_subject": "Reset your {name} password",
   "mail_verify_body": "Open this link within 24 hours to confirm this address for your {name} account:",
   "mail_verify_subject": "Verify your {name} email address",

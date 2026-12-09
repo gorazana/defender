@@ -101,9 +101,8 @@ func Boot(t *testing.T) World {
 	run := time.Now().UnixNano() % 1000000000
 	for i := range w.Tenants {
 		slug := fmt.Sprintf("prune-%d-%d", i, run)
-		tenant := featuretest.ID(w.Browser.JSON("POST", "/api/admin/tenants", map[string]any{"name": slug, "slug": slug}, 201)["tenant"])
 		host := slug + ".example.test"
-		w.Browser.JSON("POST", fmt.Sprintf("/api/admin/tenants/%d/domains", tenant), map[string]any{"host": host}, 204)
+		tenant := featuretest.ID(w.Browser.JSON("POST", "/api/admin/tenants", map[string]any{"name": slug, "slug": slug, "host": host}, 201)["tenant"])
 		if err := app.MakeArtisan().Call(fmt.Sprintf("tenant:migrate --tenant=%d", tenant)); err != nil {
 			t.Fatal(err)
 		}

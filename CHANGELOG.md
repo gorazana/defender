@@ -36,13 +36,29 @@
   `testing/browsertest` (`Configure`, `Seed`); `tests/e2e/identities.ts`,
   `tests/e2e/sessions.setup.ts` (the Playwright `sessions` setup project,
   one sign-in per realm per run), `tests/e2e/signin.ts` (`signIn`,
-  `temporaryPassword`, `revealedPassword`, `signInWithTemporary`,
-  `chooseOwnPasswordJSON`) and the specs moved from core's browser stubs:
+  `issuedLink`, `revealedLink`, `redeemLink`), `tests/e2e/realms.ts` and the
+  specs moved from core's browser stubs:
   `i18n.spec.ts`, `shell.spec.ts`, `integration/{login-reload,
   organisation-identity,shell,copy-review,loading,page-parent,shell-review,
   table-page-size,no-reload}.spec.ts` (ADR-23 R59.4, R59.6).
 - `contracts.APIPermissionCatalogue` and `APIPermissionCatalogueBinding`
   (key unchanged), taken over from core (ADR-24 R86).
+- One-time account links (ADR-23 R62): `security.Accounts.Pending` and
+  `Link` (issue or revoke an invitation or reset link; hash-only storage, a
+  link is returned once); `Account.Owner`; `usecases.Recovery.IssueReset`
+  with `MailOnly` (Forgot password?) and `ShowAndMail` (administrators);
+  the users page lists pending invitations with **New link** and
+  **Withdraw** and offers **Send reset link** / **Cancel reset link**; the
+  issued link is shown once (`props.LinkReveal`, `http/controllers/link_reveal.go`).
+  New permission `access.users.reset_password`; audit events
+  `access.link.issued`, `access.link.revoked`, `access.link.redeemed`
+  (never a token or URL). Browser specs `admin-invite-link.spec.ts` and
+  `admin-reset-link.spec.ts`.
+- Without a tenancy provider (Defender alone) the first-account command
+  creates the owner of the one tenant (ADR-23 R63.1); `browsertest.Seed`
+  and `sessions.setup.ts` follow (OWNER signs in on both hosts).
+  `Catalogue.Prune` refuses a permission an installed module declares
+  (`errs.Conflict` `access.catalogue.declared`, R63.2).
 
 ### Breaking
 
@@ -76,10 +92,37 @@
   ports deny System (R59.7.4).
 - `Catalogue.Sync` refuses a permission whose `Available` excludes the realm
   in scope (`errs.Invalid`, field `available`, R59.8.3).
-- `InvitationsReady` (R59.7.5): configured delivery, or a mail log outside
-  production; an empty `app.env` counts as production; a mailer that reports
-  nothing no longer allows invitations. The users page offers "Invite by
-  email" only then.
+- `InvitationsReady` is renamed `MailReady` (R59.7.5, R62.2): configured
+  delivery, or a mail log outside production; an empty `app.env` counts as
+  production. It decides only whether a link is also emailed:
+  `Accounts.Invite` returns its link (`security.Link`) either way and is never
+  `Unsupported` for want of mail.
+- `security.Accounts.Invite` returns `security.Link` (was the account id).
+  `Invite` and `Link` answer `errs.Unavailable` `access.link.no_address`,
+  writing nothing, when the realm's host cannot be resolved.
+- Temporary passwords and forced password change (PWD-01) are removed
+  (ADR-23 R62.6): `domain.GenerateTemporaryPassword`, `ManageUsers.Random`,
+  `ManageUsers.ResetPassword` (now `ResetLink`), `UserInput.Invite` (every
+  account is invited), `/password/change` and `/api/password/change`,
+  `RequiredPassword.tsx`, `props.OneTimeReveal`, the JSON field
+  `temporary_password` and `UserDirectory.PasswordChangeRequired`.
+  **Accounts still flagged `password_change_required` cannot sign in with
+  the password an administrator once saw**: migrations
+  `20261208000000_drop_access_password_change_required` and
+  `20261208000100_drop_member_password_change_required` replace it with the
+  hash of a discarded secret, end their sessions and drop the column. Send
+  those people a reset link.
+- `access.users.update` no longer covers password resets: migrations
+  `20261208000200_grant_access_reset_password` and
+  `20261208000300_grant_member_reset_password` grant the new
+  `access.users.reset_password` to every role and account holding
+  `access.users.update`. `access.users.invite` is relabelled "See, renew and
+  withdraw invitation links".
+- Reset links last 24 hours (were 1 hour), for both entry points.
+- `contracts.AccountTokens` gains `Revoke` and `Pending`;
+  `UserDirectory.UpdatePassword` loses its `changeRequired` argument.
+- A Defender-alone application's administrator is the owner of tenant
+  `core.tenant.id`, not an installation operator (ADR-23 R63.1).
 - The accounts read source authorises the actor in scope only
   (`readsource.InScope`, then `authz.Allows`, R59.8.4).
 - `module.json`: version 0.6.0, core `^0.9.0`; `requires security.permissions ^1`.
