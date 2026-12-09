@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/gorazana/defender/contracts"
+
 	corecontracts "github.com/gorazana/core/contracts"
 	"github.com/gorazana/defender/domain"
 )
@@ -30,7 +32,7 @@ var ErrPeopleUnavailable = errors.New("person records are not available")
 // permissions); the account must be within the actor's authority.
 type AccountPeople struct {
 	Users  *ManageUsers
-	Links  corecontracts.AccountPersonLinks
+	Links  contracts.AccountPersonLinks
 	Writes corecontracts.DirectoryWrites
 	People corecontracts.PeopleDirectory
 }
@@ -140,7 +142,7 @@ func (a AccountPeople) Link(ctx context.Context, actor, accountID uint, personID
 	} else if current != "" && current != personID {
 		return nil, ErrPersonAlreadyLinked
 	}
-	return user, a.Links.LinkAccount(ctx, corecontracts.AccountPersonLink{PersonID: personID, AccountID: user.ID, Actor: actor})
+	return user, a.Links.LinkAccount(ctx, contracts.AccountPersonLink{PersonID: personID, AccountID: user.ID, Actor: actor})
 }
 
 // Create writes a person record from the account (its name and email) and
@@ -172,7 +174,7 @@ func (a AccountPeople) Create(ctx context.Context, actor, accountID uint) (*doma
 	if err != nil {
 		return nil, "", err
 	}
-	if err := a.Links.LinkAccount(ctx, corecontracts.AccountPersonLink{PersonID: written.ID, AccountID: user.ID, Actor: actor}); err != nil {
+	if err := a.Links.LinkAccount(ctx, contracts.AccountPersonLink{PersonID: written.ID, AccountID: user.ID, Actor: actor}); err != nil {
 		return nil, "", err
 	}
 	return user, written.ID, nil

@@ -27,10 +27,6 @@ type User struct {
 	// reset link sent to Email.
 	EmailVerifiedAt   *time.Time `json:"email_verified_at,omitempty"`
 	PasswordChangedAt *time.Time `json:"-"`
-	// PasswordChangeRequired is set when someone else chose the password
-	// (a generated temporary password); the person must choose their own
-	// before using anything else.
-	PasswordChangeRequired bool `json:"-"`
 	// TwoFactorAt is when two-step verification was turned on.
 	TwoFactorAt *time.Time   `json:"-"`
 	Roles       []Role       `json:"roles,omitempty"`

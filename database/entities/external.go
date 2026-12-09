@@ -13,7 +13,7 @@ type ExternalIdentity struct {
 func (ExternalIdentity) TableName() string { return "access_external_identities" }
 
 type MemberExternalIdentity struct {
-	coredatabase.TenantColumn
+	coredatabase.Owned
 	ProviderID    string `gorm:"column:provider_id;primaryKey"`
 	ProviderLabel string `gorm:"column:provider_label"`
 	Subject       string `gorm:"column:subject;primaryKey"`
@@ -24,7 +24,7 @@ type MemberExternalIdentity struct {
 func (MemberExternalIdentity) TableName() string { return "member_external_identities" }
 
 type MemberSSOPolicy struct {
-	coredatabase.TenantColumn
+	coredatabase.Owned
 	Required         bool   `gorm:"column:required"`
 	BreakGlassUserID uint   `gorm:"column:break_glass_user_id"`
 	Revision         uint64 `gorm:"column:revision"`

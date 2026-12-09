@@ -44,11 +44,11 @@ func TestManifestDeclaresOptionalIntegrationsAndSharedPermissionUse(t *testing.T
 		t.Fatal(err)
 	}
 	for capability, optional := range map[string]bool{
-		"privacy.registry":            true,
-		"data.registry":               true,
-		"read_sources.registry":       true,
-		"security.permission_checker": false,
-		"access.password_hasher":      false,
+		"privacy.registry":       true,
+		"data.registry":          true,
+		"read_sources.registry":  true,
+		"security.permissions":   false,
+		"access.password_hasher": false,
 	} {
 		t.Run(capability, func(t *testing.T) {
 			for _, required := range metadata.Requires {

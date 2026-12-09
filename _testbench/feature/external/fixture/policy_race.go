@@ -3,13 +3,14 @@ package fixture
 import (
 	"context"
 	"fmt"
-	core "github.com/gorazana/core/contracts"
-	"github.com/gorazana/core/facades"
-	"github.com/gorazana/core/kernel/scope"
-	"github.com/gorazana/defender/database/repositories"
-	"github.com/gorazana/defender/domain"
 	"testing"
 	"time"
+
+	"github.com/gorazana/core/facades"
+	"github.com/gorazana/core/kernel/scope"
+	"github.com/gorazana/defender/contracts"
+	"github.com/gorazana/defender/database/repositories"
+	"github.com/gorazana/defender/domain"
 )
 
 // A trigger pauses the first policy INSERT at an advisory lock. On the old
@@ -54,7 +55,7 @@ func policyCreationRace(t *testing.T, ctx context.Context, owner uint) {
 	enabled := make(chan error, 1)
 	deactivated := make(chan error, 1)
 	repo := repositories.ExternalIdentities{}
-	go func() { enabled <- repo.SavePolicy(ctx, core.SSOPolicy{Required: true, BreakGlassUserID: owner}) }()
+	go func() { enabled <- repo.SavePolicy(ctx, contracts.SSOPolicy{Required: true, BreakGlassUserID: owner}) }()
 	waiters := func() int {
 		var n int
 		if e := pool.QueryRow("SELECT count(*) FROM pg_locks WHERE locktype='advisory' AND objid=$1 AND NOT granted", key).Scan(&n); e != nil {
@@ -102,7 +103,7 @@ func policyCreationRace(t *testing.T, ctx context.Context, owner uint) {
 	if e != nil || !u.Active() {
 		t.Fatal("required policy lost active recovery administrator", e)
 	}
-	if e = repo.SavePolicy(ctx, core.SSOPolicy{}); e != nil {
+	if e = repo.SavePolicy(ctx, contracts.SSOPolicy{}); e != nil {
 		t.Fatal(e)
 	}
 }

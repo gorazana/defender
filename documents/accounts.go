@@ -13,13 +13,16 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/gorazana/core/authz"
 	corecontracts "github.com/gorazana/core/contracts"
 	"github.com/gorazana/core/facades"
 	"github.com/gorazana/core/kernel/scope"
+	"github.com/gorazana/core/readsource"
 	"github.com/gorazana/defender/contracts"
 	"github.com/gorazana/defender/database/repositories"
 	"github.com/gorazana/defender/domain"
 	accesslabels "github.com/gorazana/defender/labels"
+	"github.com/gorazana/defender/security"
 	"github.com/gorazana/defender/usecases"
 )
 
@@ -36,7 +39,11 @@ func labels(en, fr string) map[string]string { return map[string]string{"en": en
 // Accounts implements ReadSource (and, through Target, ImportTarget) for
 // tenant accounts.
 type Accounts struct {
-	Checker   func() (corecontracts.PermissionChecker, error)
+	// Checker answers the import and export paths (DataActor).
+	Checker func() (contracts.AccountPermissions, error)
+	// Allows asks about the actor in scope for the read-source methods
+	// (core authz.Allows when nil, ADR-23 R59.8.4).
+	Allows    func(ctx context.Context, permission string) (bool, error)
 	Passwords func() (contracts.PasswordHasher, error)
 	// Invite emails invitations to newly created accounts (by address).
 	Invite func(ctx context.Context, emails []string) error
@@ -49,8 +56,8 @@ var _ corecontracts.DocumentProfileProvider = (*Accounts)(nil)
 // NewAccounts resolves shared services lazily, after every provider registered.
 func NewAccounts() *Accounts {
 	return &Accounts{
-		Checker: func() (corecontracts.PermissionChecker, error) {
-			return facades.Resolve[corecontracts.PermissionChecker](corecontracts.PermissionCheckerBinding)
+		Checker: func() (contracts.AccountPermissions, error) {
+			return security.AccountChecker{}, nil
 		},
 		Passwords: func() (contracts.PasswordHasher, error) {
 			return facades.Resolve[contracts.PasswordHasher](contracts.PasswordHasherBinding)
@@ -70,9 +77,18 @@ func (a *Accounts) permitted(ctx context.Context, userID uint, ability string) (
 	return checker.Allows(ctx, userID, ability)
 }
 
-// allows checks an Access permission for a source actor.
+// allows authorises a read-source call (ADR-23 R59.8.4): only in a tenant,
+// only when actor names the actor in scope (readsource.InScope), and then
+// authz on the unchanged ctx. The actor in scope is never substituted.
 func (a *Accounts) allows(ctx context.Context, actor corecontracts.ReadActor, ability string) error {
-	allowed, err := a.permitted(ctx, actor.UserID, ability)
+	if scope.From(ctx).Tenant == 0 || !readsource.InScope(ctx, actor) {
+		return corecontracts.ErrReadAccessDenied
+	}
+	ask := a.Allows
+	if ask == nil {
+		ask = func(ctx context.Context, permission string) (bool, error) { return authz.Allows(ctx, permission) }
+	}
+	allowed, err := ask(ctx, ability)
 	if err != nil {
 		return err
 	}

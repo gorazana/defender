@@ -24,18 +24,43 @@ type UsersPage struct {
 	Drawer        *UserDrawer            `json:"drawer,omitempty"`
 	CloseURL      string                 `json:"closeUrl"`
 	InviteHelpURL string                 `json:"inviteHelpUrl,omitempty"`
-	// OneTimeReveal is the generated temporary password of an account just
-	// created or reset, present on the one render after that change only
-	// (PWD-01). It is the only credential a page ever receives.
-	OneTimeReveal *OneTimeReveal `json:"oneTimeReveal,omitempty"`
+	// LinkReveal is the one-time account link just issued (an invitation or
+	// a reset), present on the one render after that change only (ADR-23
+	// R62.1). It is the only secret a page ever receives.
+	LinkReveal *LinkReveal `json:"linkReveal,omitempty"`
+	// Invitations are the realm's pending invitations, without their links,
+	// for administrators who may renew or withdraw them (ADR-23 R62.4).
+	Invitations []PendingInvitationView `json:"invitations,omitempty"`
 }
 
-// OneTimeReveal shows a generated temporary password once, with the account
-// it belongs to.
-type OneTimeReveal struct {
-	Name  string `json:"name"`
-	Email string `json:"email"`
-	Value string `json:"value"`
+// LinkReveal shows a one-time invitation or reset link once, with the
+// account it belongs to and whether it was also emailed.
+type LinkReveal struct {
+	Name      string `json:"name"`
+	Email     string `json:"email"`
+	Purpose   string `json:"purpose"` // "invitation" or "reset"
+	URL       string `json:"url"`
+	ExpiresAt string `json:"expiresAt"`
+	Mailed    bool   `json:"mailed"`
+}
+
+// PendingInvitationView is one pending invitation (no link: links are only
+// shown once, when issued).
+type PendingInvitationView struct {
+	ID        uint   `json:"id"`
+	Key       string `json:"key"`
+	Name      string `json:"name"`
+	Email     string `json:"email"`
+	IssuedAt  string `json:"issuedAt"`
+	ExpiresAt string `json:"expiresAt"`
+	// Mailed: the issuing call emailed the link (ADR-23 R64.3 §4).
+	Mailed  bool   `json:"mailed"`
+	ViewURL string `json:"viewUrl"`
+	// NewLinkAction issues a new link (every earlier one stops working);
+	// WithdrawAction deletes the invited account. Empty when the viewer may
+	// not manage this account.
+	NewLinkAction  string `json:"newLinkAction,omitempty"`
+	WithdrawAction string `json:"withdrawAction,omitempty"`
 }
 
 type UserRowView struct {
@@ -55,8 +80,6 @@ type UserRowView struct {
 	ViewURL      string           `json:"viewUrl"`
 	Menu         []UserActionItem `json:"menu"`
 	IsSelf       bool             `json:"isSelf"`
-	// PasswordChangeRequired marks an account holding a temporary password.
-	PasswordChangeRequired bool `json:"passwordChangeRequired,omitempty"`
 }
 
 type UserActionItem struct {
@@ -181,8 +204,17 @@ type UserViewData struct {
 	EditURL           string                `json:"editUrl"`
 	StatusAction      string                `json:"statusAction"`
 	DeleteAction      string                `json:"deleteAction"`
-	// InviteAction sends a new invitation to an invited account.
-	InviteAction string `json:"inviteAction,omitempty"`
+	// InviteAction issues a new invitation link for an invited account
+	// (shown once); WithdrawAction withdraws the invitation.
+	InviteAction   string `json:"inviteAction,omitempty"`
+	WithdrawAction string `json:"withdrawAction,omitempty"`
+	// ResetLinkAction sends the account a password reset link (shown once);
+	// CancelResetAction withdraws its pending reset link.
+	ResetLinkAction   string `json:"resetLinkAction,omitempty"`
+	CancelResetAction string `json:"cancelResetAction,omitempty"`
+	// ResetMailed: the pending reset link was emailed (ADR-23 R64.3 §4);
+	// meaningful only with CancelResetAction.
+	ResetMailed bool `json:"resetMailed,omitempty"`
 	// ResetTwoFactorAction turns off the account's two-step verification.
 	ResetTwoFactorAction string `json:"resetTwoFactorAction,omitempty"`
 	// Person is the account's person record, when a module keeps people
@@ -212,12 +244,10 @@ type UserFormData struct {
 	RoleOptions      []RoleOptionView      `json:"roleOptions"`
 	PermissionGroups []PermissionGroupView `json:"permissionGroups"`
 	Action           string                `json:"action"`
-	// PasswordAction resets the account's password to a generated temporary
-	// one (POST, no fields; confirm first: the person is signed out).
-	PasswordAction string `json:"passwordAction,omitempty"`
-	ReturnURL      string `json:"returnUrl"`
-	// CanInvite offers "Invite by email" instead of a password.
-	CanInvite bool `json:"canInvite"`
+	ReturnURL        string                `json:"returnUrl"`
+	// MailReady says whether the invitation link of a new account is also
+	// emailed; it is shown once either way.
+	MailReady bool `json:"mailReady"`
 }
 
 type SelectOptionView struct {

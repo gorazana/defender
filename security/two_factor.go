@@ -13,7 +13,6 @@ import (
 	contractshttp "github.com/goravel/framework/contracts/http"
 	frameworksession "github.com/goravel/framework/session"
 
-	corecontracts "github.com/gorazana/core/contracts"
 	"github.com/gorazana/core/facades"
 	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/core/settings"
@@ -171,9 +170,11 @@ func EnrolmentRequired(ctx context.Context) bool {
 		}
 	}
 	required := false
-	// Synthetic identities have no enrolment of their own; their human
-	// operator or owner follows the account's authentication policy.
-	if id, err := (&Sessions{}).UserID(ctx); err == nil && corecontracts.IdentityKindOf(id) == corecontracts.IdentityHuman && PolicyApplies(ctx, id) {
+	// A support actor has no enrolment of its own; its operator follows the
+	// installation account's authentication policy.
+	if supportActor(ctx) {
+		// not required
+	} else if id, err := (&Sessions{}).UserID(ctx); err == nil && PolicyApplies(ctx, id) {
 		state, err := Store().TwoFactor(ctx, id)
 		required = err != nil || state.EnabledAt == nil
 	}

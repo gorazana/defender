@@ -19,11 +19,10 @@ import {
   Avatar,
   Status,
   Button,
-  Badge,
   OneTimeSecret,
   useConfirm,
 } from '@core/components'
-import type { UsersPage, UserRowView } from '../../types/generated'
+import type { UsersPage, UserRowView, PendingInvitationView } from '../../types/generated'
 import { RegisterFilters, RegisterChips, registerSort, registerHidden } from '@core/components/DataToolbar/RegisterFilters'
 import { exportViewURL } from '@core/components/DataToolbar/DataToolbar'
 import { registerColumns } from '@core/lib/registerColumns'
@@ -51,7 +50,8 @@ function UserDirectory({
   bulkRoles,
   drawer,
   closeUrl,
-  oneTimeReveal,
+  linkReveal,
+  invitations,
   inviteHelpUrl,
 }: UsersPage) {
   // UX-W2: the platform's operators do not sign in to a tenant.
@@ -103,15 +103,7 @@ function UserDirectory({
       {
         key: 'status',
         label: t('access.status'),
-        render: (row) =>
-          row.passwordChangeRequired ? (
-            <span className="ui-chips">
-              <Status status={row.status} />
-              <Badge label={t('access.must_change_password')} tone="warning" />
-            </span>
-          ) : (
-            <Status status={row.status} />
-          ),
+        render: (row) => <Status status={row.status} />,
       },
       {
         key: 'roles',
@@ -240,12 +232,77 @@ function UserDirectory({
         }
       />
 
-      {oneTimeReveal && (
+      {linkReveal && (
         <OneTimeSecret
-          value={oneTimeReveal.value}
-          name={oneTimeReveal.name}
-          email={oneTimeReveal.email}
+          value={linkReveal.url}
+          name={linkReveal.name}
+          email={linkReveal.email}
+          title={t(linkReveal.purpose === 'reset' ? 'access.reset_link_shown_once' : 'access.invitation_link_shown_once')}
+          help={t(linkReveal.mailed ? 'access.link_help_mailed' : 'access.link_help_not_mailed', { date: new Date(linkReveal.expiresAt).toLocaleString() })}
         />
+      )}
+
+      {invitations && invitations.length > 0 && (
+        <section className="ui-data" aria-labelledby="invitations-heading">
+          <h2 className="ui-sr-only" id="invitations-heading">
+            {t('access.pending_invitations')}
+          </h2>
+          <DataTable<PendingInvitationView>
+            name="pending-invitations"
+            plain
+            labelledby="invitations-heading"
+            caption={t('access.pending_invitations')}
+            rows={invitations}
+            rowKey="key"
+            columns={[
+              {
+                key: 'name',
+                label: t('access.name'),
+                render: (invitation) => (
+                  <Link className="ui-identity" href={invitation.viewUrl}>
+                    <Avatar name={invitation.name} size="sm" shape="tile" />
+                    <span className="ui-identity-text">
+                      <span className="ui-identity-name">{invitation.name}</span>
+                    </span>
+                  </Link>
+                ),
+              },
+              { key: 'email', label: t('access.email') },
+              {
+                key: 'expiresAt',
+                label: t('access.status'),
+                render: (invitation) => `${t('access.invitation_expires', { date: new Date(invitation.expiresAt).toLocaleString() })} · ${t(invitation.mailed ? 'access.link_emailed' : 'access.link_not_emailed')}`,
+              },
+              {
+                key: 'actions',
+                label: t('access.actions'),
+                render: (invitation) => (
+                  <>
+                    {invitation.newLinkAction && (
+                      <Button
+                        size="small"
+                        label={t('access.new_link')}
+                        onClick={() => router.post(invitation.newLinkAction!, { return: listUrl })}
+                      />
+                    )}
+                    {invitation.withdrawAction && (
+                      <Button
+                        size="small"
+                        intent="danger"
+                        label={t('access.withdraw_invitation')}
+                        onClick={async () => {
+                          if (await confirm({ title: t('access.withdraw_invitation'), message: t('access.confirm_withdraw_invitation', { name: invitation.name }), confirmLabel: t('access.withdraw_invitation'), intent: 'danger' })) {
+                            router.post(invitation.withdrawAction!, { return: listUrl })
+                          }
+                        }}
+                      />
+                    )}
+                  </>
+                ),
+              },
+            ]}
+          />
+        </section>
       )}
 
       <section className="ui-data" aria-labelledby="users-heading">

@@ -6,7 +6,6 @@ import (
 	"reflect"
 	"testing"
 
-	core "github.com/gorazana/core/contracts"
 	coredomain "github.com/gorazana/core/domain"
 	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/defender/contracts"
@@ -65,11 +64,11 @@ func TestJITDefaultRoleRequiresGrantAuthority(t *testing.T) {
 		t.Fatalf("held role refused: %v", e)
 	}
 	for _, role := range []uint{10, 11, 32} { // user_admin, bursar, owner: not held
-		if e := service(1).ValidateRole(ctx, role); !errors.Is(e, core.ErrExternalIdentity) {
+		if e := service(1).ValidateRole(ctx, role); !errors.Is(e, contracts.ErrExternalIdentity) {
 			t.Fatalf("role %d accepted from a narrower administrator: %v", role, e)
 		}
 	}
-	if e := service(2).ValidateRole(ctx, 12); !errors.Is(e, core.ErrExternalIdentity) {
+	if e := service(2).ValidateRole(ctx, 12); !errors.Is(e, contracts.ErrExternalIdentity) {
 		t.Fatalf("JIT configured without account creation: %v", e)
 	}
 	if e := service(3).ValidateRole(ctx, 32); e != nil {

@@ -2,8 +2,11 @@ package controllers
 
 import (
 	"errors"
-	corecontracts "github.com/gorazana/core/contracts"
 	"time"
+
+	"github.com/gorazana/core/authz"
+	corecontracts "github.com/gorazana/core/contracts"
+	"github.com/gorazana/core/kernel/scope"
 
 	contractshttp "github.com/goravel/framework/contracts/http"
 
@@ -11,7 +14,6 @@ import (
 	corehttp "github.com/gorazana/core/http"
 	"github.com/gorazana/core/module"
 	"github.com/gorazana/defender/contracts"
-	"github.com/gorazana/defender/http/middleware"
 	"github.com/gorazana/defender/http/props"
 	"github.com/gorazana/defender/http/requests"
 	"github.com/gorazana/defender/labels"
@@ -40,12 +42,12 @@ func (c *Controller) LoginPage(ctx contractshttp.Context) contractshttp.Response
 	// "/login" take them to the home of their own realm (the organisation's
 	// workspace on its host, the platform's on the central host).
 	if !corehttp.WantsJSON(ctx) {
-		if id, err := corehttp.UserID(ctx); err == nil && id != 0 {
+		if id, err := signedIn(ctx); err == nil && id != 0 {
 			return ctx.Response().Redirect(contractshttp.StatusFound, loginDestination(ctx))
 		}
 	}
-	var options []corecontracts.SignInOption
-	if service, e := facades.Resolve[corecontracts.SignInOptions](corecontracts.SignInOptionsBinding); e == nil {
+	var options []contracts.SignInOption
+	if service, e := facades.Resolve[contracts.SignInOptions](contracts.SignInOptionsBinding); e == nil {
 		options, _ = service.Options(ctx.Context())
 	}
 
@@ -175,7 +177,7 @@ func (c *Controller) CurrentUser(ctx contractshttp.Context) contractshttp.Respon
 		}
 	}
 	accountAPILinks(ctx, &pageProps.Security)
-	if !corecontracts.IsSupportIdentity(user.ID) && !corecontracts.IsAPIIdentity(user.ID) {
+	if kind := scope.From(ctx).Actor.Kind; kind != scope.Support && kind != scope.Service {
 		pageProps.AvatarUploadURL = "/account/avatar"
 		if user.AvatarVersion != "" {
 			route, err := registry.NamedRoute("access.account_avatar.show")
@@ -255,9 +257,15 @@ func (c *Controller) ChangePassword(ctx contractshttp.Context) contractshttp.Res
 }
 
 func loginDestination(ctx contractshttp.Context) string {
-	// A temporary password is replaced before anything else (PWD-01).
-	if required, err := security.PasswordChangeRequired(ctx); err == nil && required {
-		return middleware.PasswordChangePath
+	// The core.identity stage authenticated this request before it signed
+	// in, so its scope still holds the anonymous actor. Decide for the actor
+	// Defender's identity now reads from this session, the one the next
+	// request carries; core's authz answers as it will there.
+	if actor, err := (security.Identity{}).Authenticate(ctx, nil); err == nil {
+		if allowed, err := authz.Allows(scope.WithActor(ctx.Context(), actor), "core.home.view"); err == nil && allowed {
+			return "/dashboard"
+		}
+		return "/account"
 	}
 	if facades.Gate(ctx).Allows("core.home.view", nil) {
 		return "/dashboard"

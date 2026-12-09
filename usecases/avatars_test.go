@@ -6,9 +6,10 @@ import (
 	"errors"
 	"image"
 	"image/png"
+	"testing"
+
 	"github.com/gorazana/defender/contracts"
 	"github.com/gorazana/defender/domain"
-	"testing"
 )
 
 type avatarMemory struct {

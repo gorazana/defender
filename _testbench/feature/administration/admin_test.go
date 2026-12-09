@@ -18,8 +18,8 @@ import (
 	"github.com/gorazana/core/facades"
 	"github.com/gorazana/core/http/featuretest"
 	"github.com/gorazana/core/http/inertiatest"
-	"github.com/gorazana/defender/database/entities"
 	"github.com/gorazana/defender/http/requests"
+	"github.com/gorazana/defender/testing/accounttest"
 )
 
 const password = "Local-admin-password-734!"
@@ -117,47 +117,63 @@ func login(t *testing.T, app contractsfoundation.Application, email, secret stri
 	return c
 }
 
-// chooseOwnPassword signs in with a temporary password and checks the forced
-// change (PWD-01): pages redirect to the change page, JSON session requests
-// are refused with the reason, the temporary password cannot be kept, and the
-// chosen one clears the hold.
-func chooseOwnPassword(t *testing.T, app contractsfoundation.Application, email, temporary, chosen string) *client {
+// tokenPath is the path of an absolute one-time link (ADR-23 R62.1).
+func tokenPath(t *testing.T, link string) string {
+	t.Helper()
+	parsed, err := url.Parse(link)
+	if err != nil || (!strings.HasPrefix(parsed.Path, "/invitation/") && !strings.HasPrefix(parsed.Path, "/reset-password/")) {
+		t.Fatalf("not an account link: %q", link)
+	}
+	return parsed.Path
+}
+
+// acceptInvitation accepts an invitation link through Defender's own
+// accept route, choosing chosen; the accept signs the person in.
+func acceptInvitation(t *testing.T, app contractsfoundation.Application, link, chosen string) *client {
 	t.Helper()
 	c := &client{t: t, app: app}
-	c.get("/login")
-	expect(t, c.post("/login", url.Values{"email": {email}, "password": {temporary}}), http.StatusSeeOther, "/password/change")
-	response, _ := c.get("/admin/users")
-	expect(t, response, http.StatusSeeOther, "/password/change")
-	response, body := c.do(http.MethodGet, "/api/me", nil, "application/json")
-	if response.StatusCode != http.StatusForbidden || !strings.Contains(body, `"reason":"password_change_required"`) {
-		t.Fatalf("JSON while held = %d %s", response.StatusCode, body)
-	}
-	if page := c.visit("/password/change"); page.Component != "access/auth/RequiredPassword" || page.Props["email"] != email {
-		t.Fatalf("change page = %s %v", page.Component, page.Props["email"])
-	}
-	expect(t, c.post("/password/change", url.Values{"password": {temporary}, "password_confirmation": {temporary}}), http.StatusSeeOther, "/password/change")
-	expect(t, c.post("/password/change", url.Values{"password": {chosen}, "password_confirmation": {"different"}}), http.StatusSeeOther, "/password/change")
-	response = c.post("/password/change", url.Values{"password": {chosen}, "password_confirmation": {chosen}})
-	if response.StatusCode != http.StatusSeeOther || response.Header.Get("Location") == "/password/change" {
-		t.Fatalf("choosing a password = %d %q", response.StatusCode, response.Header.Get("Location"))
-	}
-	if response, _ := c.get("/account"); response.StatusCode != http.StatusOK {
-		t.Fatalf("still held after choosing: %d %q", response.StatusCode, response.Header.Get("Location"))
-	}
-	if response, _ := c.get("/password/change"); response.StatusCode != http.StatusSeeOther {
-		t.Fatal("the change page is offered without a temporary password")
+	path := tokenPath(t, link)
+	c.get(path)
+	response := c.post(path, url.Values{"password": {chosen}, "password_confirmation": {chosen}})
+	if response.StatusCode != http.StatusSeeOther || response.Header.Get("Location") == path {
+		t.Fatalf("accepting %s = %d %q", path, response.StatusCode, response.Header.Get("Location"))
 	}
 	c.get("/account") // refresh the rotated CSRF token
 	return c
 }
 
+// redeemStatus posts a password to an account link and returns the status
+// of Defender's JSON answer.
+func redeemStatus(t *testing.T, app contractsfoundation.Application, link, chosen string) int {
+	t.Helper()
+	c := &client{t: t, app: app}
+	path := tokenPath(t, link)
+	c.get(path)
+	if strings.HasPrefix(path, "/reset-password/") {
+		path = "/api" + path
+	}
+	response, _ := c.do(http.MethodPost, path, url.Values{"password": {chosen}, "password_confirmation": {chosen}}, "application/json")
+	return response.StatusCode
+}
+
+// revealedLink reads the one-time link of the next users page (ADR-23
+// R62.1) and checks that a second render does not show it again.
+func revealedLink(t *testing.T, admin *client, path, email, purpose string) string {
+	t.Helper()
+	reveal, _ := admin.visit(path).Props["linkReveal"].(map[string]any)
+	link, _ := reveal["url"].(string)
+	if reveal == nil || reveal["email"] != email || reveal["purpose"] != purpose || link == "" {
+		t.Fatalf("one-time %s link = %v", purpose, reveal)
+	}
+	if again := admin.visit(path); again.Props["linkReveal"] != nil {
+		t.Fatalf("the %s link was shown twice", purpose)
+	}
+	return link
+}
+
 func adminID(t *testing.T, app contractsfoundation.Application) uint {
 	t.Helper()
-	var admin entities.User
-	if err := app.MakeOrm().Query().Where("email = ?", "admin@example.test").FirstOrFail(&admin); err != nil {
-		t.Fatal(err)
-	}
-	return admin.ID
+	return accessfixture.AccountRealm(t, app).Account(t, "admin@example.test").ID
 }
 
 func expect(t *testing.T, response *http.Response, status int, location string) {
@@ -167,25 +183,12 @@ func expect(t *testing.T, response *http.Response, status int, location string) 
 	}
 }
 
-func ids(t *testing.T, app contractsfoundation.Application, model any, column string, names ...string) []string {
+// ids reads the realm's ids of table ("roles" or "permissions") rows
+// named names, as form values.
+func ids(t *testing.T, app contractsfoundation.Application, table string, names ...string) []string {
 	t.Helper()
 	var values []string
-	for _, name := range names {
-		var id uint
-		switch model.(type) {
-		case *entities.Role:
-			var role entities.Role
-			if err := app.MakeOrm().Query().Where(column+" = ?", name).FirstOrFail(&role); err != nil {
-				t.Fatal(err)
-			}
-			id = role.ID
-		default:
-			var permission entities.Permission
-			if err := app.MakeOrm().Query().Where(column+" = ?", name).FirstOrFail(&permission); err != nil {
-				t.Fatal(err)
-			}
-			id = permission.ID
-		}
+	for _, id := range accessfixture.AccountRealm(t, app).IDs(t, table, names...) {
 		values = append(values, strconvU(id))
 	}
 	return values
@@ -264,16 +267,13 @@ func TestWorkspaceAndUserAdministration(t *testing.T) {
 	expect(t, admin.post("/workspace/arrange", url.Values{"order[]": {"access", "logistics"}}), http.StatusSeeOther, "/dashboard?arrange=1")
 	// PERF-F4 statement budget (PA-05): landlord Home answers every ability
 	// from one permission set per request (was 159 statements).
-	budget := featuretest.New(t, app.MakeRoute(), "example.com")
-	budget.Login("admin@example.test", password)
+	budget := accounttest.SignIn(t, app, "example.com", "admin@example.test", password)
 	budget.AssertMaxQueries(55, func() { budget.Page("/dashboard") })
 	// UX-W1-01: an account without roles serialises empty lists, never null
 	// (the React list and drawer read their lengths).
 	expect(t, admin.post("/admin/users", url.Values{"name": {"Roleless Person"}, "email": {"roleless@example.test"}, "password": {password}, "password_confirmation": {password}}), http.StatusSeeOther, "/admin/users")
-	var roleless entities.User
-	if err := app.MakeOrm().Query().Where("email = ?", "roleless@example.test").FirstOrFail(&roleless); err != nil {
-		t.Fatal(err)
-	}
+	accounts := accessfixture.AccountRealm(t, app)
+	roleless := accounts.Account(t, "roleless@example.test")
 	for _, row := range admin.visit("/admin/users?q=roleless").Props["rows"].([]any) {
 		if roles, ok := row.(map[string]any)["roles"].([]any); !ok || len(roles) != 0 {
 			t.Fatalf("role-less row roles = %#v", row.(map[string]any)["roles"])
@@ -463,11 +463,11 @@ func TestWorkspaceAndUserAdministration(t *testing.T) {
 	}
 
 	// A limited role: workspace access and read-only user directory.
-	permissions := ids(t, app, &entities.Permission{}, "name", "core.home.view", "access.users.view")
+	permissions := ids(t, app, "permissions", "core.home.view", "access.users.view")
 	expect(t, admin.post("/admin/roles", url.Values{"name": {"Not Valid"}, "display_name": {"Bad"}}), http.StatusSeeOther, "/admin/roles/create")
 	response = admin.post("/admin/roles", url.Values{"name": {"office_viewer"}, "display_name": {"Office viewer"}, "description": {"Reads the user directory"}, "permissions[]": permissions})
 	expect(t, response, http.StatusSeeOther, "/admin/roles")
-	viewerRole := ids(t, app, &entities.Role{}, "name", "office_viewer")
+	viewerRole := ids(t, app, "roles", "office_viewer")
 
 	// Users: validation keeps safe input, creation assigns the role.
 	expect(t, admin.post("/admin/users", url.Values{"name": {"Office Clerk"}, "email": {"not-an-email"}, "password": {password}, "password_confirmation": {"different"}}), http.StatusSeeOther, "/admin/users/create")
@@ -495,20 +495,52 @@ func TestWorkspaceAndUserAdministration(t *testing.T) {
 	// Drawers keep the list's query: a create from a filtered view returns to it.
 	response = admin.post("/admin/users", url.Values{"name": {"Office Clerk"}, "email": {"Clerk@Example.test"}, "password": {password}, "password_confirmation": {password}, "roles[]": viewerRole, "return": {"/admin/users?sort=newest"}})
 	expect(t, response, http.StatusSeeOther, "/admin/users?sort=newest")
-	var clerkRecord entities.User
-	if err := app.MakeOrm().Query().Where("email = ?", "clerk@example.test").FirstOrFail(&clerkRecord); err != nil {
-		t.Fatal(err)
-	}
+	clerkRecord := accounts.Account(t, "clerk@example.test")
 	clerkID := strconvU(clerkRecord.ID)
-	// PWD-01: the generated password is revealed on the next users page only.
-	revealPage := admin.visit("/admin/users?sort=newest")
-	reveal, _ := revealPage.Props["oneTimeReveal"].(map[string]any)
-	clerkTemporary, _ := reveal["value"].(string)
-	if reveal == nil || reveal["email"] != "clerk@example.test" || len(clerkTemporary) != 16 || !clerkRecord.PasswordChangeRequired {
-		t.Fatalf("one-time reveal = %v, flagged %v", reveal, clerkRecord.PasswordChangeRequired)
+	// ADR-23 R62: every new account is invited; its invitation link is
+	// shown once on the next users page, and nobody chooses its password.
+	if clerkRecord.Status != "invited" {
+		t.Fatalf("new account status = %q, want invited", clerkRecord.Status)
 	}
-	if again := admin.visit("/admin/users?sort=newest"); again.Props["oneTimeReveal"] != nil {
-		t.Fatal("the temporary password was shown twice")
+	firstLink := revealedLink(t, admin, "/admin/users?sort=newest", "clerk@example.test", "invitation")
+	pendingPage := admin.visit("/admin/users")
+	pending, _ := pendingPage.Props["invitations"].([]any)
+	listedClerk := false
+	for _, p := range pending {
+		pm, _ := p.(map[string]any)
+		if pm["email"] == "clerk@example.test" && pm["newLinkAction"] == "/admin/users/"+clerkID+"/invitation" {
+			listedClerk = true
+		}
+	}
+	pendingJSON, _ := json.Marshal(pendingPage.Props)
+	if !listedClerk || strings.Contains(string(pendingJSON), tokenPath(t, firstLink)) {
+		t.Fatalf("pending invitations = %v (the link must not be listed)", pending)
+	}
+	// New link: the old link stops working, the new one works.
+	expect(t, admin.post("/admin/users/"+clerkID+"/invitation", url.Values{"return": {"/admin/users"}}), http.StatusSeeOther, "/admin/users")
+	clerkLink := revealedLink(t, admin, "/admin/users", "clerk@example.test", "invitation")
+	if clerkLink == firstLink {
+		t.Fatal("a new invitation link repeated the old one")
+	}
+	if status := redeemStatus(t, app, firstLink, password); status != http.StatusUnprocessableEntity {
+		t.Fatalf("a replaced invitation link answered %d", status)
+	}
+	// Withdraw: the invited account goes and its link fails.
+	expect(t, admin.post("/admin/users", url.Values{"name": {"Temp Hire"}, "email": {"temp@example.test"}}), http.StatusSeeOther, "/admin/users")
+	tempLink := revealedLink(t, admin, "/admin/users", "temp@example.test", "invitation")
+	tempRecord := accounts.Account(t, "temp@example.test")
+	expect(t, admin.post("/admin/users/"+strconvU(tempRecord.ID)+"/invitation/withdraw", url.Values{"return": {"/admin/users"}}), http.StatusSeeOther, "/admin/users")
+	if n := accounts.Count(t, "users", "email = ?", "temp@example.test"); n != 0 {
+		t.Fatalf("withdrawn invitation kept its account: %d", n)
+	}
+	if status := redeemStatus(t, app, tempLink, password); status != http.StatusUnprocessableEntity {
+		t.Fatalf("a withdrawn invitation link answered %d", status)
+	}
+	if encoded, _ := json.Marshal(audit.Events(uint(accounts.Tenant), "access.link.issued")); strings.Contains(string(encoded), tokenPath(t, clerkLink)) || strings.Contains(string(encoded), tokenPath(t, tempLink)) {
+		t.Fatal("the audit record holds a link")
+	}
+	if revoked := audit.Events(uint(accounts.Tenant), "access.link.revoked"); len(revoked) != 1 || revoked[0].SubjectID != strconvU(tempRecord.ID) {
+		t.Fatalf("withdraw audit = %+v", revoked)
 	}
 	listPage := admin.visit("/admin/users?q=clerk&role=" + viewerRole[0])
 	if listPage.Component != "access/admin/Users" {
@@ -569,7 +601,8 @@ func TestWorkspaceAndUserAdministration(t *testing.T) {
 		t.Fatalf("edit drawer is incomplete: %v", editDrawer)
 	}
 	editForm, _ := editDrawer["form"].(map[string]any)
-	if editForm == nil || editForm["name"] != "Office Clerk" || editForm["status"] != "active" {
+	// The clerk has not accepted yet: the account is still invited.
+	if editForm == nil || editForm["name"] != "Office Clerk" || editForm["status"] != "invited" {
 		t.Fatalf("edit form is incomplete: %v", editForm)
 	}
 	permGroups, _ := editForm["permissionGroups"].([]any)
@@ -592,9 +625,19 @@ func TestWorkspaceAndUserAdministration(t *testing.T) {
 	// Unsafe return paths fall back to the list.
 	expect(t, admin.post("/admin/users", url.Values{"name": {"Twin"}, "email": {"bad"}, "return": {"https://evil.example/admin/users"}}), http.StatusSeeOther, "/admin/users/create")
 
-	// The clerk signs in with the temporary password and must choose their
-	// own before anything else.
-	clerk := chooseOwnPassword(t, app, "clerk@example.test", clerkTemporary, password)
+	// The clerk accepts the invitation, choosing their own password. Then
+	// no invitation row or action is left.
+	clerk := acceptInvitation(t, app, clerkLink, password)
+	for _, p := range func() []any { v, _ := admin.visit("/admin/users").Props["invitations"].([]any); return v }() {
+		if pm, _ := p.(map[string]any); pm["email"] == "clerk@example.test" {
+			t.Fatal("an accepted invitation is still listed")
+		}
+	}
+	if view, _ := admin.visit("/admin/users/" + clerkID).Props["drawer"].(map[string]any); view != nil {
+		if data, _ := view["view"].(map[string]any); data["inviteAction"] != nil || data["withdrawAction"] != nil {
+			t.Fatalf("an accepted account offers invitation actions: %v", data)
+		}
+	}
 
 	// The clerk can read the directory but cannot change anything.
 	response, _ = clerk.get("/admin/users")
@@ -634,12 +677,12 @@ func TestWorkspaceAndUserAdministration(t *testing.T) {
 		t.Fatal("launcher ignored the clerk's grants")
 	}
 
-	// Nobody resets their own password through administration.
-	response, _ = admin.do(http.MethodPost, "/admin/users/"+strconvU(adminID(t, app))+"/password", url.Values{}, "application/json")
+	// Nobody sends themselves a reset link through administration.
+	response, _ = admin.do(http.MethodPost, "/admin/users/"+strconvU(adminID(t, app))+"/reset-link", url.Values{}, "application/json")
 	expect(t, response, http.StatusForbidden, "")
 
 	// Admin edits the clerk: role removed, direct grant added.
-	expect(t, admin.post("/admin/users/"+clerkID, url.Values{"name": {"Office Clerk"}, "email": {"clerk@example.test"}, "permissions[]": ids(t, app, &entities.Permission{}, "name", "core.home.view")}), http.StatusSeeOther, "/admin/users")
+	expect(t, admin.post("/admin/users/"+clerkID, url.Values{"name": {"Office Clerk"}, "email": {"clerk@example.test"}, "permissions[]": ids(t, app, "permissions", "core.home.view")}), http.StatusSeeOther, "/admin/users")
 	response, _ = clerk.get("/admin/users")
 	expect(t, response, http.StatusForbidden, "")
 	response, _ = clerk.get("/dashboard")
@@ -681,29 +724,41 @@ func TestWorkspaceAndUserAdministration(t *testing.T) {
 	response, _ = replay.get("/dashboard")
 	expect(t, response, http.StatusSeeOther, "/login")
 
-	// PWD-01: an administrator's reset gives the clerk a generated temporary
-	// password (a chosen one is ignored), shown once, revokes every session
-	// the clerk holds and holds them on the change page at next sign-in. The
-	// audit record never holds the value.
-	expect(t, admin.post("/admin/users/"+clerkID+"/password", url.Values{"password": {"Operator-chosen-123!"}, "password_confirmation": {"Operator-chosen-123!"}}), http.StatusSeeOther, "/admin/users")
-	resetReveal, _ := admin.visit("/admin/users").Props["oneTimeReveal"].(map[string]any)
-	resetTemporary, _ := resetReveal["value"].(string)
-	if len(resetTemporary) != 16 || resetTemporary == clerkTemporary || resetReveal["email"] != "clerk@example.test" {
-		t.Fatalf("reset reveal = %v", resetReveal)
-	}
-	if again := admin.visit("/admin/users"); again.Props["oneTimeReveal"] != nil {
-		t.Fatal("the reset password was shown twice")
+	// ADR-23 R62.4: an administrator sends the clerk a reset link (a chosen
+	// password is ignored), shown once. The clerk chooses their own
+	// password; every session they hold ends then. The audit record never
+	// holds the link or a password.
+	expect(t, admin.post("/admin/users/"+clerkID+"/reset-link", url.Values{"password": {"Operator-chosen-123!"}, "password_confirmation": {"Operator-chosen-123!"}}), http.StatusSeeOther, "/admin/users")
+	resetLink := revealedLink(t, admin, "/admin/users", "clerk@example.test", "reset")
+	response, _ = clerk.get("/dashboard")
+	expect(t, response, http.StatusOK, "")
+	if status := redeemStatus(t, app, resetLink, "New-clerk-pass-2"); status != http.StatusOK {
+		t.Fatalf("redeeming the reset link = %d", status)
 	}
 	response, _ = clerk.get("/dashboard")
 	expect(t, response, http.StatusSeeOther, "/login")
-	resetAudit := audit.Events(0, "access.user.password_reset")
-	if len(resetAudit) != 1 || resetAudit[0].SubjectID != clerkID || resetAudit[0].Outcome != corecontracts.AuditSuccess {
-		t.Fatalf("reset audit = %+v", resetAudit)
+	if status := redeemStatus(t, app, resetLink, "New-clerk-pass-3"); status == http.StatusOK {
+		t.Fatal("a reset link was redeemed twice")
 	}
-	if encoded, _ := json.Marshal(resetAudit); strings.Contains(string(encoded), resetTemporary) || strings.Contains(string(encoded), "Operator-chosen-123!") {
-		t.Fatal("the audit record holds a password")
+	issued := audit.Events(uint(accounts.Tenant), "access.link.issued")
+	resetIssued := false
+	for _, event := range issued {
+		if event.SubjectID == clerkID && event.Metadata["purpose"] == "reset" && event.Metadata["entry"] == "admin" && event.Outcome == corecontracts.AuditSuccess {
+			resetIssued = true
+		}
 	}
-	clerk = chooseOwnPassword(t, app, "clerk@example.test", resetTemporary, "New-clerk-pass-1")
+	if !resetIssued {
+		t.Fatalf("reset link audit = %+v", issued)
+	}
+	if redeemed := audit.Events(uint(accounts.Tenant), "access.link.redeemed"); len(redeemed) == 0 {
+		t.Fatal("no redemption was audited")
+	}
+	for _, kind := range []string{"access.link.issued", "access.link.redeemed", "access.link.revoked"} {
+		if encoded, _ := json.Marshal(audit.Events(uint(accounts.Tenant), kind)); strings.Contains(string(encoded), tokenPath(t, resetLink)) || strings.Contains(string(encoded), "Operator-chosen-123!") || strings.Contains(string(encoded), "New-clerk-pass-2") {
+			t.Fatalf("the %s audit record holds a link or a password", kind)
+		}
+	}
+	clerk = login(t, app, "clerk@example.test", "New-clerk-pass-2")
 	lastActivePage := admin.visit("/admin/users?sort=last_active")
 	laRows, _ := lastActivePage.Props["rows"].([]any)
 	for _, r := range laRows {
@@ -720,7 +775,7 @@ func TestWorkspaceAndUserAdministration(t *testing.T) {
 	locked := &client{t: t, app: app}
 	locked.get("/login")
 	// SEC-015: refused with the same answer as a wrong password.
-	response, _ = locked.do(http.MethodPost, "/login", url.Values{"email": {"clerk@example.test"}, "password": {"New-clerk-pass-1"}}, "application/json")
+	response, _ = locked.do(http.MethodPost, "/login", url.Values{"email": {"clerk@example.test"}, "password": {"New-clerk-pass-2"}}, "application/json")
 	expect(t, response, http.StatusUnauthorized, "")
 	inactivePage := admin.visit("/admin/users?status=inactive")
 	inactiveRows, _ := inactivePage.Props["rows"].([]any)
@@ -740,7 +795,7 @@ func TestWorkspaceAndUserAdministration(t *testing.T) {
 	}
 	expect(t, admin.post("/admin/users/bulk", url.Values{"action": {"activate"}, "ids[]": {clerkID}, "return": {"/admin/users"}}), http.StatusSeeOther, "/admin/users")
 	expect(t, admin.post("/admin/users/bulk", url.Values{"action": {"role:" + viewerRole[0]}, "ids[]": {clerkID}, "return": {"/admin/users"}}), http.StatusSeeOther, "/admin/users")
-	clerk = login(t, app, "clerk@example.test", "New-clerk-pass-1")
+	clerk = login(t, app, "clerk@example.test", "New-clerk-pass-2")
 	response, _ = clerk.get("/admin/users")
 	expect(t, response, http.StatusOK, "")
 	response, _ = admin.do(http.MethodPost, "/admin/users/bulk", url.Values{"action": {"drop"}, "ids[]": {clerkID}}, "application/json")
@@ -769,24 +824,22 @@ func TestWorkspaceAndUserAdministration(t *testing.T) {
 	}
 
 	// Self-protection and deletion.
-	var self entities.User
-	if err := app.MakeOrm().Query().Where("email = ?", "admin@example.test").FirstOrFail(&self); err != nil {
-		t.Fatal(err)
-	}
+	self := accounts.Account(t, "admin@example.test")
 	response, _ = admin.do(http.MethodPost, "/admin/users/"+strconvU(self.ID)+"/delete", url.Values{}, "application/json")
 	expect(t, response, http.StatusConflict, "")
 	response, _ = admin.do(http.MethodPost, "/admin/users/"+strconvU(self.ID)+"/status", url.Values{"status": {"inactive"}}, "application/json")
 	expect(t, response, http.StatusConflict, "")
-	adminRole := ids(t, app, &entities.Role{}, "name", "administrator")
+	adminRoleName, adminRoleTitle := accounts.AdministratorRole()
+	adminRole := ids(t, app, "roles", adminRoleName)
 	response, _ = admin.do(http.MethodPost, "/admin/roles/"+adminRole[0]+"/delete", url.Values{}, "application/json")
 	expect(t, response, http.StatusConflict, "")
 	expect(t, admin.post("/admin/users/"+clerkID+"/delete", url.Values{}), http.StatusSeeOther, "/admin/users")
 	response, _ = admin.get("/admin/users/" + clerkID)
 	expect(t, response, http.StatusSeeOther, "/admin/users")
 	var grants int64
-	grants, err := app.MakeOrm().Query().Model(&entities.PermissionUser{}).Where("user_id = ?", clerkID).Count()
-	if err != nil || grants != 0 {
-		t.Fatalf("deleted user's grants remain: %d %v", grants, err)
+	grants = accounts.Count(t, "permission_user", "user_id = ?", clerkID)
+	if grants != 0 {
+		t.Fatalf("deleted user's grants remain: %d", grants)
 	}
 	response, csvBody = admin.get("/admin/users/export?ids=" + strconvU(self.ID))
 	if !strings.Contains(csvBody, "admin@example.test") || strings.Count(strings.TrimSpace(csvBody), "\n") != 1 {
@@ -795,7 +848,7 @@ func TestWorkspaceAndUserAdministration(t *testing.T) {
 	response, _ = admin.do(http.MethodPost, "/admin/roles/bulk", url.Values{"action": {"delete"}, "ids[]": adminRole}, "application/json")
 	expect(t, response, http.StatusConflict, "")
 	expect(t, admin.post("/admin/roles/bulk", url.Values{"action": {"delete"}, "ids[]": viewerRole, "return": {"/admin/roles"}}), http.StatusSeeOther, "/admin/roles")
-	if exists, _ := app.MakeOrm().Query().Model(&entities.Role{}).Where("name = ?", "office_viewer").Exists(); exists {
+	if accounts.Count(t, "roles", "name = ?", "office_viewer") != 0 {
 		t.Fatal("bulk delete kept the role")
 	}
 	permissionsPage := admin.visit("/admin/permissions?q=access.users.view")
@@ -811,7 +864,7 @@ func TestWorkspaceAndUserAdministration(t *testing.T) {
 		t.Fatal("permission missing")
 	}
 	permissionJSON, _ := json.Marshal(permission)
-	if !strings.Contains(string(permissionJSON), "Administrator") || !strings.Contains(string(permissionJSON), "/admin/roles?permission=access.users.view") {
+	if !strings.Contains(string(permissionJSON), adminRoleTitle) || !strings.Contains(string(permissionJSON), "/admin/roles?permission=access.users.view") {
 		t.Fatal("permission catalogue role grants or menu missing")
 	}
 	permissionsPage = admin.visit("/admin/permissions?per_page=10")
@@ -829,7 +882,7 @@ func TestWorkspaceAndUserAdministration(t *testing.T) {
 	hasBursar := false
 	for _, r := range roleRows {
 		rm, _ := r.(map[string]any)
-		if rm["name"] == "Administrator" {
+		if name, _ := rm["name"].(string); strings.Contains(name, adminRoleTitle) {
 			hasAdmin = true
 		}
 		if rm["name"] == "Bursar" {
@@ -853,7 +906,7 @@ func TestWorkspaceAndUserAdministration(t *testing.T) {
 		}
 	}
 	response, csvBody = admin.get("/admin/roles/export?usage=used")
-	if response.StatusCode != http.StatusOK || !strings.Contains(csvBody, "administrator") || strings.Contains(csvBody, "bursar") {
+	if response.StatusCode != http.StatusOK || !strings.Contains(csvBody, adminRoleName) || strings.Contains(csvBody, "bursar") {
 		t.Fatalf("role export = %d %q", response.StatusCode, csvBody)
 	}
 	response, csvBody = admin.get("/admin/permissions/export?module=access")

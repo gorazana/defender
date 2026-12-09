@@ -2,18 +2,16 @@ package documents
 
 import (
 	"context"
+	"testing"
+
 	corecontracts "github.com/gorazana/core/contracts"
 	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/core/readsource"
-	"testing"
 )
 
-type deniedArtifactChecker struct{}
-
-func (deniedArtifactChecker) Allows(context.Context, uint, string) (bool, error) { return false, nil }
 func TestArtifactRejectsRevokedSourceAuthority(t *testing.T) {
-	s := &Accounts{Checker: func() (corecontracts.PermissionChecker, error) { return deniedArtifactChecker{}, nil }}
-	ctx := scope.WithTenant(context.Background(), 1)
+	s := &Accounts{Allows: func(context.Context, string) (bool, error) { return false, nil }}
+	ctx := scope.WithActor(scope.WithTenant(context.Background(), 1), scope.Actor{Kind: scope.User, ID: 2})
 	who := corecontracts.ReadActor{UserID: 2}
 	identity, err := readsource.NewArtifactIdentity(ctx, who, s.Schema(), []string{"1"}, []string{"full_name"})
 	if err != nil {

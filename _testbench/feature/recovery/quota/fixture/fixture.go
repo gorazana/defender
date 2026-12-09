@@ -4,6 +4,7 @@ package fixture
 
 import (
 	"context"
+	coredatabase "github.com/gorazana/core/database"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -57,7 +58,16 @@ func (m *mailSpy) Send(_ context.Context, to, _, _ string) error {
 	return nil
 }
 
-func compose(token string) (string, string) { return "Reset", "synthetic link " + token }
+// links resolves synthetic link addresses; mail is delivered.
+type links struct{}
+
+func (links) Base(context.Context, string) (string, error) {
+	return "https://synthetic.example.test/reset-password/", nil
+}
+func (links) Mail(_ context.Context, _, link string) (string, string) {
+	return "Reset", "synthetic link " + link
+}
+func (links) Ready(context.Context) bool { return true }
 
 // burst sends Burst simultaneous reset requests for email in ctx's realm and
 // returns the number of reset tokens stored and links sent for the person.
@@ -65,14 +75,14 @@ func burst(t *testing.T, ctx context.Context, users contracts.UserRepository, em
 	t.Helper()
 	spy := &mailSpy{sent: map[string]int{}}
 	var sends sync.WaitGroup
-	recovery := &usecases.Recovery{Users: users, Tokens: newBarrier(), Mail: spy, Sent: func(error) { sends.Done() }}
+	recovery := &usecases.Recovery{Users: users, Tokens: newBarrier(), Mail: spy, Links: links{}, Sent: func(error) { sends.Done() }}
 	sends.Add(Burst) // released below for requests that sent nothing
 	var requests sync.WaitGroup
 	for range Burst {
 		requests.Add(1)
 		go func() {
 			defer requests.Done()
-			if err := recovery.RequestReset(ctx, email, compose); err != nil {
+			if err := recovery.RequestReset(ctx, email); err != nil {
 				t.Errorf("reset request: %v", err)
 			}
 		}()
@@ -107,7 +117,7 @@ func resetTokens(t *testing.T, ctx context.Context, userID uint) int64 {
 		err error
 	)
 	if scope.From(ctx).Tenant != 0 {
-		db, e := facades.TenantDB(ctx)
+		db, e := coredatabase.Scoped(ctx)
 		if e != nil {
 			t.Fatal(e)
 		}

@@ -23,6 +23,7 @@ import (
 	corehttp "github.com/gorazana/core/http"
 	"github.com/gorazana/core/http/pipeline"
 	"github.com/gorazana/core/kernel/scope"
+	"github.com/gorazana/core/kernel/subject"
 	"github.com/gorazana/core/module"
 	"github.com/gorazana/core/testing/fakes"
 	"github.com/gorazana/core/ui"
@@ -73,6 +74,7 @@ func newHelpFixture(t *testing.T) helpFixture {
 			contractshttp.Info{Method: "GET|HEAD", Name: "access.login.show", Path: "/login"},
 		)
 	})
+	security.Declarations.Add(module.For(app, "access"), security.Permission{Name: "access.users.view", Label: "View users", Available: security.Everywhere})
 	for _, register := range pipeline.Routes.All(registry) {
 		register(router)
 	}
@@ -82,10 +84,23 @@ func newHelpFixture(t *testing.T) helpFixture {
 	return helpFixture{app: app, registry: registry}
 }
 
-type helpIdentity struct{}
+// helpPermissions answers security.permissions from the fixture's grants
+// for the actor and tenant in scope.
+type helpPermissions struct{ grants helpGrants }
 
-func (helpIdentity) UserID(ctx context.Context) (uint, error) {
-	return uint(scope.From(ctx).Actor.ID), nil
+func (p helpPermissions) Allows(ctx context.Context, permission string, _ ...subject.Ref) (bool, error) {
+	return p.grants.Allows(ctx, uint(scope.From(ctx).Actor.ID), permission)
+}
+func (p helpPermissions) AllowsEach(ctx context.Context, permissions []string) (map[string]bool, error) {
+	out := map[string]bool{}
+	for _, permission := range permissions {
+		out[permission], _ = p.Allows(ctx, permission)
+	}
+	return out, nil
+}
+func (p helpPermissions) Where(ctx context.Context, permission string) ([]string, bool, error) {
+	allowed, err := p.Allows(ctx, permission)
+	return nil, allowed, err
 }
 
 type helpActors struct{ contracts.WorkspaceActors }
@@ -124,7 +139,7 @@ func (f helpFixture) controller(t *testing.T, grants helpGrants, before func(con
 	previous := framework.App
 	framework.App = f.app
 	t.Cleanup(func() { framework.App = previous })
-	f.app.Instance(contracts.CurrentIdentityBinding, helpIdentity{})
+	f.app.Instance(security.PermissionsBinding, helpPermissions{grants: grants})
 	f.app.Instance(contracts.WorkspaceActorsBinding, helpActors{})
 	f.app.Instance(contracts.TranslatorBinding, helpTranslator{})
 	f.app.Instance(binding.Log, &helpLog{})
@@ -133,9 +148,7 @@ func (f helpFixture) controller(t *testing.T, grants helpGrants, before func(con
 		gate.Before(before)
 	}
 	f.app.Instance(binding.Gate, gate)
-	if err := authz.RegisterPermissions(f.app, gate, "access", []security.Permission{
-		{Name: "access.users.view"},
-	}, corehttp.UserID, grants, &helpLog{}); err != nil {
+	if err := authz.Register(f.app); err != nil {
 		t.Fatal(err)
 	}
 	workspaceRegistry := workspace.NewRegistry()

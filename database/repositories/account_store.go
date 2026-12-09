@@ -18,7 +18,7 @@ import (
 )
 
 // AccountStore keeps account tokens and the session index in the realm of
-// the context: the tenant's member_account_* tables through core TenantDB
+// the context: the tenant's member_account_* tables through core database.Scoped
 // (every statement constrained by tenant_id) or the landlord's account_*
 // tables through the ORM facade.
 type AccountStore struct{}
@@ -31,7 +31,8 @@ var (
 // accountRealm is one operation's ORM for the realm of the context.
 type accountRealm struct {
 	scoped   bool
-	tenant   coredatabase.TenantDB
+	tenant   coredatabase.Tx
+	db       coredatabase.DB // nil inside a transaction
 	orm      contractsorm.Orm
 	landlord contractsorm.Query
 }
@@ -39,33 +40,33 @@ type accountRealm struct {
 func (s AccountStore) realm(ctx context.Context) (accountRealm, error) {
 	ctx = persistenceContext(ctx)
 	if scope.From(ctx).Tenant != 0 {
-		t, err := facades.TenantDB(ctx)
+		t, err := coredatabase.Scoped(ctx)
 		if err != nil {
 			return accountRealm{}, err
 		}
-		return accountRealm{scoped: true, tenant: t}, nil
+		return accountRealm{scoped: true, tenant: t, db: t}, nil
 	}
 	orm := facades.Orm().WithContext(ctx)
 	return accountRealm{orm: orm, landlord: orm.Query()}, nil
 }
 
-func (r accountRealm) tenantID() uint {
+func (r accountRealm) tenantID() scope.TenantID {
 	if r.scoped {
-		return r.tenant.TenantID
+		return r.tenant.Tenant()
 	}
 	return 0
 }
 
 func (r accountRealm) tokens() contractsorm.Query {
 	if r.scoped {
-		return r.tenant.Model(&entities.MemberAccountToken{})
+		return r.tenant.Query().Model(&entities.MemberAccountToken{})
 	}
 	return r.landlord.Model(&entities.AccountToken{})
 }
 
 func (r accountRealm) sessions() contractsorm.Query {
 	if r.scoped {
-		return r.tenant.Model(&entities.MemberAccountSession{})
+		return r.tenant.Query().Model(&entities.MemberAccountSession{})
 	}
 	return r.landlord.Model(&entities.AccountSession{})
 }
@@ -88,7 +89,10 @@ func (r accountRealm) create(entity any) error {
 
 func (r accountRealm) transaction(fn func(accountRealm) error) error {
 	if r.scoped {
-		return r.tenant.Transaction(func(tx coredatabase.TenantDB) error {
+		if r.db == nil {
+			return fn(r)
+		}
+		return r.db.Transaction(func(tx coredatabase.Tx) error {
 			return fn(accountRealm{scoped: true, tenant: tx})
 		})
 	}
@@ -224,7 +228,7 @@ func redeem(r accountRealm, redemption contracts.Redemption) (bool, error) {
 		if used.RowsAffected != 1 {
 			return errNotRedeemable
 		}
-		values := map[string]any{"password": redemption.PasswordHash, "password_changed_at": now, "password_change_required": false,
+		values := map[string]any{"password": redemption.PasswordHash, "password_changed_at": now,
 			"updated_by": redemption.UserID, "updated_at": now, "email_verified_at": now}
 		account := tx.users().Where("id = ? AND email = ?", redemption.UserID, redemption.Email)
 		if redemption.Activate {
@@ -252,4 +256,61 @@ func redeem(r accountRealm, redemption contracts.Redemption) (bool, error) {
 		return false, nil
 	}
 	return redeemed, err
+}
+
+// Revoke withdraws every unused token of the person for purpose.
+func (s AccountStore) Revoke(ctx context.Context, userID uint, purpose string, now time.Time) (int, error) {
+	r, err := s.realm(ctx)
+	if err != nil {
+		return 0, err
+	}
+	res, err := r.tokens().Where("user_id = ? AND purpose = ? AND used_at IS NULL AND expires_at > ?", userID, purpose, now.UTC().UnixMilli()).Update("used_at", now.UTC().UnixMilli())
+	if err != nil {
+		return 0, err
+	}
+	return int(res.RowsAffected), nil
+}
+
+// Pending lists the realm's unused, unexpired tokens of purpose, oldest
+// first, at most limit.
+func (s AccountStore) Pending(ctx context.Context, purpose string, now time.Time, limit int) ([]contracts.AccountToken, error) {
+	r, err := s.realm(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var rows []entities.AccountTokenColumns
+	if err := r.tokens().Where("purpose = ? AND used_at IS NULL AND expires_at > ?", purpose, now.UTC().UnixMilli()).
+		Order("created_at asc").Order("id asc").Limit(limit).Find(&rows); err != nil {
+		return nil, err
+	}
+	out := make([]contracts.AccountToken, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, mappers.AccountTokenToDomain(row))
+	}
+	return out, nil
+}
+
+// OwnerStanding reports which of ids hold the tenant's owner role in the
+// realm in scope; installation accounts never do (ADR-23 R43).
+func OwnerStanding(ctx context.Context, ids []uint) (map[uint]bool, error) {
+	out := map[uint]bool{}
+	if scope.From(ctx).Tenant == 0 || len(ids) == 0 {
+		return out, nil
+	}
+	db, err := coredatabase.Scoped(persistenceContext(ctx))
+	if err != nil {
+		return nil, err
+	}
+	role, found, err := ownerRole(db)
+	if err != nil || !found {
+		return out, err
+	}
+	var owners []uint
+	if err := db.Query().Model(&entities.MemberRoleUser{}).Where("role_id = ?", role).WhereIn("user_id", anyIDs(memberUnique(ids))).Pluck("user_id", &owners); err != nil {
+		return nil, err
+	}
+	for _, id := range owners {
+		out[id] = true
+	}
+	return out, nil
 }

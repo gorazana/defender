@@ -2,14 +2,18 @@ package twofactor_test
 
 import (
 	"fmt"
-	coresecurity "github.com/gorazana/core/contracts/security"
+	"github.com/gorazana/core/contracts/tenancy"
+	"github.com/gorazana/core/kernel/scope"
 	"net/url"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	coresecurity "github.com/gorazana/core/contracts/security"
+
 	accessfixture "app/tests/packages/access/feature/fixture"
+
 	http "github.com/goravel/framework/contracts/http"
 	"github.com/goravel/framework/contracts/route"
 	corecontracts "github.com/gorazana/core/contracts"
@@ -18,6 +22,7 @@ import (
 	accesscontracts "github.com/gorazana/defender/contracts"
 	"github.com/gorazana/defender/database/repositories"
 	"github.com/gorazana/defender/domain"
+	"github.com/gorazana/defender/testing/accounttest"
 )
 
 const (
@@ -114,11 +119,11 @@ func TestTwoFactor(t *testing.T) {
 	app := accessfixture.Boot(t, func(router route.Router) {
 		// Test-only adapter supplies a verified identity; production OIDC stays in SSO.
 		router.Post("/_test/external-sign-in", func(ctx http.Context) http.Response {
-			bridge, e := facades.Resolve[corecontracts.ExternalIdentities](corecontracts.ExternalIdentitiesBinding)
+			bridge, e := facades.Resolve[accesscontracts.ExternalIdentities](accesscontracts.ExternalIdentitiesBinding)
 			if e != nil {
 				t.Fatal(e)
 			}
-			result, e := bridge.SignIn(ctx, corecontracts.VerifiedExternalIdentity{Subject: "member-sso", Email: "member@example.test", EmailVerified: true}, corecontracts.ExternalProviderPolicy{ProviderID: "fixture", AllowedDomains: []string{"example.test"}})
+			result, e := bridge.SignIn(ctx, accesscontracts.VerifiedExternalIdentity{Subject: "member-sso", Email: "member@example.test", EmailVerified: true}, accesscontracts.ExternalProviderPolicy{ProviderID: "fixture", AllowedDomains: []string{"example.test"}})
 			if e != nil {
 				return ctx.Response().Json(401, http.Json{"error": "rejected"})
 			}
@@ -132,6 +137,8 @@ func TestTwoFactor(t *testing.T) {
 	policy := accessfixture.InstallSettings(app)
 	audit := accessfixture.InstallAudit(app)
 	notifier := accessfixture.InstallNotifications(app)
+	// accounttest reads the owner's invitation link from captured mail.
+	accessfixture.InstallMail(app)
 	for _, command := range []string{"migrate", accessfixture.InstallModulesCommand(t, app), "db:seed"} {
 		if err := app.MakeArtisan().Call(command); err != nil {
 			t.Fatal(command, err)
@@ -140,8 +147,7 @@ func TestTwoFactor(t *testing.T) {
 	pool, _ := app.MakeOrm().DB()
 
 	// Platform: enrol; the secret is stored encrypted.
-	platform := featuretest.New(t, app.MakeRoute(), "localhost")
-	platform.Login("platform@example.test", password)
+	platform := accounttest.SignIn(t, app, "localhost", "platform@example.test", password)
 	secret, codes, enrolledCode := enrol(t, platform)
 	var stored string
 	_ = pool.QueryRow("SELECT mfa_secret FROM users WHERE email = 'platform@example.test'").Scan(&stored)
@@ -222,24 +228,14 @@ func TestTwoFactor(t *testing.T) {
 	resumed.JSON("GET", "/api/me", nil, 200)
 
 	// Tenant: the realm requires two-step verification.
-	tenant := featuretest.ID(platform.JSON("POST", "/api/admin/tenants", map[string]any{"name": "Northwind", "slug": "northwind"}, 201)["tenant"])
-	platform.JSON("POST", fmt.Sprintf("/api/admin/tenants/%d/domains", tenant), map[string]any{"host": "northwind.example.test"}, 204)
+	tenant := featuretest.ID(platform.JSON("POST", "/api/admin/tenants", map[string]any{"name": "Northwind", "slug": "northwind", "host": "northwind.example.test"}, 201)["tenant"])
 	if err := app.MakeArtisan().Call(fmt.Sprintf("tenant:migrate --tenant=%d", tenant)); err != nil {
 		t.Fatal(err)
 	}
-	operations, _ := facades.Resolve[corecontracts.TenantOperations](corecontracts.TenantOperationsBinding)
-	accounts, _ := facades.Resolve[corecontracts.TenantAccounts](corecontracts.TenantAccountsBinding)
-	scoped, release, err := operations.EnterTenant(t.Context(), tenant)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := accounts.ProvisionOwner(scoped, corecontracts.TenantOwnerInput{Name: "Owner", Email: "owner@example.test", Password: password}); err != nil {
-		t.Fatal(err)
-	}
-	release()
+	operations, _ := facades.Resolve[tenancy.Tenants](tenancy.TenantsBinding)
 	setPolicy := func(key, value string) {
 		t.Helper()
-		ctx, release, err := operations.EnterTenant(t.Context(), tenant)
+		ctx, release, err := operations.Enter(t.Context(), scope.TenantID(tenant))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -248,18 +244,20 @@ func TestTwoFactor(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	owner := featuretest.New(t, app.MakeRoute(), "northwind.example.test")
-	owner.Login("owner@example.test", password)
-	owner.JSON("POST", "/admin/users", map[string]any{"name": "Member", "email": "member@example.test", "password": password, "password_confirmation": password}, 201)
+	// The owner is invited through security.Accounts and accepts on the
+	// tenant's host (ADR-23 R43, R59.4).
+	owner := accounttest.Owner(t, app, scope.TenantID(tenant), "northwind.example.test", "owner@example.test", password)
+	created := owner.JSON("POST", "/admin/users", map[string]any{"name": "Member", "email": "member@example.test", "password": password, "password_confirmation": password}, 201)
+	accessfixture.RedeemLink(t, app, "northwind.example.test", accessfixture.LinkOf(t, created), password)
 	var linksMemberID uint
 	if e := pool.QueryRow("SELECT id FROM member_users WHERE tenant_id = ? AND email = ?", tenant, "member@example.test").Scan(&linksMemberID); e != nil {
 		t.Fatal(e)
 	}
-	linkScope, linkRelease, e := operations.EnterTenant(t.Context(), tenant)
+	linkScope, linkRelease, e := operations.Enter(t.Context(), scope.TenantID(tenant))
 	if e != nil {
 		t.Fatal(e)
 	}
-	if _, e := (repositories.ExternalIdentities{}).Resolve(linkScope, corecontracts.VerifiedExternalIdentity{Subject: "member-sso", Email: "member@example.test", EmailVerified: true}, corecontracts.ExternalProviderPolicy{ProviderID: "fixture", AllowedDomains: []string{"example.test"}}, true); e != nil {
+	if _, e := (repositories.ExternalIdentities{}).Resolve(linkScope, accesscontracts.VerifiedExternalIdentity{Subject: "member-sso", Email: "member@example.test", EmailVerified: true}, accesscontracts.ExternalProviderPolicy{ProviderID: "fixture", AllowedDomains: []string{"example.test"}}, true); e != nil {
 		t.Fatal(e)
 	}
 	linkRelease()
@@ -289,25 +287,24 @@ func TestTwoFactor(t *testing.T) {
 	platform.Send("GET", "/admin/users", nil, "", "text/html", 200)
 
 	// The member enrols too; the owner resets it (audited, the member is told).
-	member := featuretest.New(t, app.MakeRoute(), "northwind.example.test")
-	member.Login("member@example.test", password)
+	member := accounttest.SignIn(t, app, "northwind.example.test", "member@example.test", password)
 	member.Send("GET", "/dashboard", nil, "", "text/html", 403)
 	_, memberCodes, _ := enrol(t, member)
 	// Real bridge -> rotated pending session -> existing Access MFA challenge.
 	// The member is ordinary under required SSO; only an external hold may resume.
-	requiredScope, requiredRelease, e := operations.EnterTenant(t.Context(), tenant)
+	requiredScope, requiredRelease, e := operations.Enter(t.Context(), scope.TenantID(tenant))
 	if e != nil {
 		t.Fatal(e)
 	}
-	installer, _ := facades.Resolve[corecontracts.TenantPermissionInstaller](corecontracts.TenantPermissionsBinding)
-	if _, e = installer.Install(requiredScope, []coresecurity.Permission{{Name: "sso.providers.manage"}}, true); e != nil {
+	catalogue, _ := facades.Resolve[coresecurity.Catalogue](coresecurity.CatalogueBinding)
+	if _, e = catalogue.Sync(requiredScope, "sso", []coresecurity.Permission{{Name: "sso.providers.manage", Label: "Manage SSO"}}); e != nil {
 		t.Fatal(e)
 	}
 	var recoveryID uint
 	if e = pool.QueryRow("SELECT id FROM member_users WHERE tenant_id = ? AND email = ?", tenant, "owner@example.test").Scan(&recoveryID); e != nil {
 		t.Fatal(e)
 	}
-	if e = (repositories.ExternalIdentities{}).SavePolicy(requiredScope, corecontracts.SSOPolicy{Required: true, BreakGlassUserID: recoveryID}); e != nil {
+	if e = (repositories.ExternalIdentities{}).SavePolicy(requiredScope, accesscontracts.SSOPolicy{Required: true, BreakGlassUserID: recoveryID}); e != nil {
 		t.Fatal(e)
 	}
 	requiredRelease()
@@ -322,7 +319,7 @@ func TestTwoFactor(t *testing.T) {
 	external.JSON("POST", "/api/login/two-factor", map[string]any{"code": memberCodes[0]}, 200)
 	external.JSON("GET", "/api/me", nil, 200)
 	external.JSON("POST", "/api/login/two-factor", map[string]any{"code": memberCodes[0]}, 401)
-	requiredScope, requiredRelease, e = operations.EnterTenant(t.Context(), tenant)
+	requiredScope, requiredRelease, e = operations.Enter(t.Context(), scope.TenantID(tenant))
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -338,7 +335,7 @@ func TestTwoFactor(t *testing.T) {
 	if e = users.CreateWithAccess(requiredScope, recoveryAccount, accesscontracts.UserAccess{RoleIDs: []uint{recoveryOwner.Roles[0].ID}}); e != nil {
 		t.Fatal(e)
 	}
-	if e = (repositories.ExternalIdentities{}).SavePolicy(requiredScope, corecontracts.SSOPolicy{Required: true, BreakGlassUserID: recoveryAccount.ID}); e != nil {
+	if e = (repositories.ExternalIdentities{}).SavePolicy(requiredScope, accesscontracts.SSOPolicy{Required: true, BreakGlassUserID: recoveryAccount.ID}); e != nil {
 		t.Fatal(e)
 	}
 	requiredRelease()
@@ -348,11 +345,11 @@ func TestTwoFactor(t *testing.T) {
 			t.Fatal("missing actionable recovery conflict", reply)
 		}
 	}
-	requiredScope, requiredRelease, e = operations.EnterTenant(t.Context(), tenant)
+	requiredScope, requiredRelease, e = operations.Enter(t.Context(), scope.TenantID(tenant))
 	if e != nil {
 		t.Fatal(e)
 	}
-	if e = (repositories.ExternalIdentities{}).SavePolicy(requiredScope, corecontracts.SSOPolicy{}); e != nil {
+	if e = (repositories.ExternalIdentities{}).SavePolicy(requiredScope, accesscontracts.SSOPolicy{}); e != nil {
 		t.Fatal(e)
 	}
 	requiredRelease()

@@ -40,10 +40,13 @@ func homeUpgradeStore(t *testing.T, prefix string, coreOwner string) (*sql.DB, m
 	t.Cleanup(func() { _ = pool.Close() })
 	pool.SetMaxOpenConns(1)
 	cfg := database.Config{Driver: "SQLite", Connection: "sqlite", Database: filename, Prefix: prefix}
-	q := goravelgorm.NewQuery(context.Background(), nil, cfg, db, sqlite.NewGrammar(nil, prefix), nil, nil, nil, nil)
+	q := goravelgorm.NewQuery(context.Background(), nil, cfg, db, homeGrammar{sqlite.NewGrammar(nil, prefix)}, nil, nil, nil, nil)
 	o := frameworkorm.NewOrm(context.Background(), nil, cfg.Connection, cfg, q, nil, nil, nil, nil, nil)
 	app := fakes.App(t)
 	app.Instance(binding.Orm, o)
+	// fakes.App's tenancy.stores places every tenant on "default", without
+	// a prefix; database.Scoped checks the connection is registered.
+	app.MakeConfig().Add("database.connections.default", map[string]any{"driver": "sqlite", "database": filename})
 	previous := frameworkfoundation.App
 	frameworkfoundation.App = app
 	t.Cleanup(func() { frameworkfoundation.App = previous })
@@ -288,4 +291,12 @@ func TestUpgradeWithoutOldPermissionDoesNotCreateGrants(t *testing.T) {
 	if got := homeSnapshot(t, db, ""); !reflect.DeepEqual(got, before) {
 		t.Fatalf("created grants without old permission: %v", got)
 	}
+}
+
+// homeGrammar is SQLite's grammar without the application JSON service (no
+// JSON column is updated here).
+type homeGrammar struct{ *sqlite.Grammar }
+
+func (homeGrammar) CompileJsonColumnsUpdate(values map[string]any) (map[string]any, error) {
+	return values, nil
 }

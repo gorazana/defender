@@ -3,8 +3,9 @@ package usecases
 import (
 	"context"
 	"regexp"
-	coredomain "github.com/gorazana/core/domain"
 	"strings"
+
+	coredomain "github.com/gorazana/core/domain"
 
 	"github.com/gorazana/defender/contracts"
 	"github.com/gorazana/defender/domain"
@@ -170,41 +171,7 @@ func (c *ChangePassword) Execute(ctx context.Context, userID uint, current, repl
 	if err != nil {
 		return err
 	}
-	if err := c.users.UpdatePassword(ctx, userID, hash, userID, false); err != nil {
-		return err
-	}
-	return c.sessions.Login(ctx, userID)
-}
-
-// Required reports whether the account holds a temporary password that its
-// owner must replace before doing anything else.
-func (c *ChangePassword) Required(ctx context.Context, userID uint) (bool, error) {
-	return c.users.PasswordChangeRequired(ctx, userID)
-}
-
-// ChooseRequired replaces a temporary password with one the signed-in person
-// chooses. The session proves they signed in with the temporary password, so
-// it is not asked again; the new one must differ from it. Like Execute, the
-// new hash ends every other session and the current one is signed in again.
-func (c *ChangePassword) ChooseRequired(ctx context.Context, userID uint, replacement string) error {
-	user, err := c.users.Get(ctx, userID)
-	if err != nil {
-		return err
-	}
-	if !user.PasswordChangeRequired {
-		return ErrPasswordChangeNotRequired
-	}
-	if !domain.ValidPassword(replacement) {
-		return ErrInvalidCredentials
-	}
-	if c.passwords.Check(replacement, user.PasswordHash) {
-		return ErrPasswordUnchanged
-	}
-	hash, err := c.passwords.Make(replacement)
-	if err != nil {
-		return err
-	}
-	if err := c.users.UpdatePassword(ctx, userID, hash, userID, false); err != nil {
+	if err := c.users.UpdatePassword(ctx, userID, hash, userID); err != nil {
 		return err
 	}
 	return c.sessions.Login(ctx, userID)

@@ -22,11 +22,6 @@ var (
 	ErrNoSelection         = errors.New("no accounts were selected")
 	ErrRoleHeld            = errors.New("you cannot delete a role you hold")
 	ErrRoleNameTaken       = errors.New("role name is already in use")
-	// ErrPasswordChangeNotRequired refuses the forced-change form for an
-	// account that holds its own password.
-	ErrPasswordChangeNotRequired = errors.New("the account does not need a new password")
-	// ErrPasswordUnchanged refuses a "new" password equal to the temporary one.
-	ErrPasswordUnchanged = errors.New("choose a password different from the temporary one")
 )
 
 // Grantable lists the catalogue with the actor's ability to assign each entry.

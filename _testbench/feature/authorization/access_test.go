@@ -2,9 +2,9 @@ package authorization_test
 
 import (
 	"encoding/json"
+	"github.com/goravel/framework/contracts/foundation"
 	contractshttp "github.com/goravel/framework/contracts/http"
 	"github.com/goravel/framework/contracts/route"
-	"github.com/gorazana/core/authz"
 	corecontracts "github.com/gorazana/core/contracts"
 	coresecurity "github.com/gorazana/core/contracts/security"
 	coredatabase "github.com/gorazana/core/database"
@@ -70,11 +70,10 @@ func TestAuthorizationSeedingRelationsAndBackendLogin(t *testing.T) {
 	accessfixture.InstallLocalisation(t, app)
 	// These capabilities must resolve with Defender as the only feature module.
 	for key, accepts := range map[string]func(any) bool{
-		corecontracts.CurrentIdentityBinding:   func(value any) bool { _, ok := value.(corecontracts.CurrentIdentity); return ok },
-		corecontracts.PermissionCheckerBinding: func(value any) bool { _, ok := value.(corecontracts.PermissionChecker); return ok },
-		corecontracts.LandlordAccountsBinding:  landlordAccountPorts,
-		corecontracts.TenantAccountsBinding:    func(value any) bool { _, ok := value.(corecontracts.TenantAccounts); return ok },
-		corecontracts.TenantPermissionsBinding: func(value any) bool { _, ok := value.(corecontracts.TenantPermissionInstaller); return ok },
+		coresecurity.IdentityBinding:    func(value any) bool { _, ok := value.(coresecurity.Identity); return ok },
+		coresecurity.PermissionsBinding: func(value any) bool { _, ok := value.(coresecurity.Permissions); return ok },
+		coresecurity.CatalogueBinding:   func(value any) bool { _, ok := value.(coresecurity.Catalogue); return ok },
+		coresecurity.AccountsBinding:    func(value any) bool { _, ok := value.(coresecurity.Accounts); return ok },
 	} {
 		value, err := app.Make(key)
 		if err != nil || !accepts(value) {
@@ -123,233 +122,275 @@ func TestAuthorizationSeedingRelationsAndBackendLogin(t *testing.T) {
 		config.Add(key, value)
 		t.Cleanup(func() { config.Add(key, previous) })
 	}
-	config.Add("AUTH_SEED_EMAIL", "")
-	config.Add("AUTH_SEED_PASSWORD", "")
-	if err := (&seeders.UserSeeder{}).Run(); err != nil {
-		t.Fatal(err)
-	}
-	initialCount, err := app.MakeOrm().Query().Model(&entities.User{}).Count()
-	if err != nil || initialCount != 0 {
-		t.Fatalf("unconfigured seeding created users: %d, %v", initialCount, err)
-	}
-	config.Add("AUTH_SEED_EMAIL", "admin@example.test")
-	if err := (&seeders.UserSeeder{}).Run(); err == nil {
-		t.Fatal("partial seed credentials were accepted")
-	}
-	config.Add("AUTH_SEED_PASSWORD", password)
-	// A role created before seeding without a display name keeps its description.
-	existingMember := entities.Role{Name: "member", Description: "Existing member description"}
-	if err := app.MakeOrm().Query().Create(&existingMember); err != nil {
-		t.Fatal(err)
-	}
-	// Standalone user seeding creates missing roles before associating users.
-	if err := (&seeders.UserSeeder{}).Run(); err != nil {
-		t.Fatalf("user seeder failed to create missing roles: %v", err)
-	}
-	var beforeRelations []entities.User
-	if err := app.MakeOrm().Query().With("Roles").With("Permissions").Where("email = ?", "admin@example.test").Get(&beforeRelations); err != nil {
-		t.Fatal(err)
-	}
-	if len(beforeRelations) != 1 || len(beforeRelations[0].Roles) != 1 || beforeRelations[0].Roles[0].Name != "administrator" || beforeRelations[0].Roles[0].ID == 0 || len(beforeRelations[0].Permissions) != 0 {
-		t.Fatal("user seeder did not attach the persisted administrator role")
-	}
-	// Role seeding grants only persisted rows. It must not repair the catalogue.
-	if _, err := app.MakeOrm().Query().Where("name = ?", "access.users.create").Delete(&entities.Permission{}); err != nil {
-		t.Fatal(err)
-	}
-	if err := (&seeders.RoleSeeder{}).Run(); err != nil {
-		t.Fatal(err)
-	}
-	if exists, err := app.MakeOrm().Query().Model(&entities.Permission{}).Where("name = ?", "access.users.create").Exists(); err != nil || exists {
-		t.Fatalf("role seeder materialized a missing permission: %v, %v", exists, err)
-	}
-	// Catalogue repair belongs to modules:apply, which does not grant it.
-	if err := app.MakeArtisan().Call("modules:apply"); err != nil {
-		t.Fatal(err)
-	}
-	if allowed(t, repositories.NewAuthorization(), beforeRelations[0].ID, "access.users.create") {
-		t.Fatal("catalogue application granted the restored permission")
-	}
-	if err := (&seeders.RoleSeeder{}).Run(); err != nil {
-		t.Fatal(err)
-	}
-	total, err := app.MakeOrm().Query().Model(&entities.Permission{}).Count()
-	if err != nil {
-		t.Fatal(err)
-	}
-	var seededRoles []entities.Role
-	if err := app.MakeOrm().Query().With("Permissions").Get(&seededRoles); err != nil {
-		t.Fatal(err)
-	}
-	if len(seededRoles) != 2 {
-		t.Fatalf("generic role catalogue = %d roles, want administrator and member", len(seededRoles))
-	}
-	for _, role := range seededRoles {
-		if role.DisplayName == "" {
-			t.Fatalf("missing display name for %s", role.Name)
-		}
-		if role.Name == "administrator" {
-			if int64(len(role.Permissions)) != total {
-				t.Fatal("role seeder did not grant every persisted permission")
-			}
-		} else if len(role.Permissions) != 0 {
-			t.Fatalf("tenant role %s received implicit grants", role.Name)
-		}
-	}
-	var head entities.Role
-	if err := app.MakeOrm().Query().Where("name = ?", "member").FirstOrFail(&head); err != nil {
-		t.Fatal(err)
-	}
-	if head.DisplayName != "Member" || head.Description != "Existing member description" {
-		t.Fatal("role seeder did not fill a missing title while preserving its description")
-	}
-	if _, err := app.MakeOrm().Query().Model(&head).Update("display_name", "Colleague"); err != nil {
-		t.Fatal(err)
-	}
-	if err := (&seeders.RoleSeeder{}).Run(); err != nil {
-		t.Fatal(err)
-	}
-	if err := app.MakeOrm().Query().Where("name = ?", "member").FirstOrFail(&head); err != nil {
-		t.Fatal(err)
-	}
-	if head.DisplayName != "Colleague" {
-		t.Fatal("role seeder overwrote the tenant's custom title")
-	}
-	// Selecting the module DatabaseSeeder must execute its children itself.
-	if err := app.MakeArtisan().Call("db:seed --seeder=AccessDatabaseSeeder"); err != nil {
-		t.Fatal(err)
-	}
-	var seededUsers []entities.User
-	if err := app.MakeOrm().Query().Where("email = ?", "admin@example.test").Get(&seededUsers); err != nil || len(seededUsers) != 1 {
-		t.Fatalf("module DatabaseSeeder did not run its children: %v", err)
-	}
-	var generated []entities.User
-	if err := facades.Orm().Factory().Count(2).Make(&generated); err != nil {
-		t.Fatal(err)
-	}
-	for _, user := range generated {
-		if user.ID != 0 || user.Name == "" || !strings.HasSuffix(user.Email, "@example.test") || !facades.Hash().Check("password", user.Password) {
-			t.Fatal("factory did not generate valid unpersisted test attributes")
-		}
-	}
-	count, err := app.MakeOrm().Query().Model(&entities.User{}).Count()
-	if err != nil || count != 1 {
-		t.Fatalf("production seeder or Make created fake users: count=%d err=%v", count, err)
-	}
-	hash, err := facades.Hash().Make(password)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var sampleUsers []entities.User
-	if err := facades.Orm().Factory().Count(2).Create(&sampleUsers, map[string]any{"Password": hash}); err != nil {
-		t.Fatal(err)
-	}
-	if len(sampleUsers) != 2 || sampleUsers[0].Email == sampleUsers[1].Email {
-		t.Fatal("factory did not create distinct users")
-	}
-	for _, sample := range sampleUsers {
-		if sample.ID == 0 || !facades.Hash().Check(password, sample.Password) || len(sample.Roles) != 0 || len(sample.Permissions) != 0 {
-			t.Fatal("factory password override, persistence or unprivileged defaults failed")
-		}
-		if allowed(t, repositories.NewAuthorization(), sample.ID, "core.home.view") {
-			t.Fatal("factory granted dashboard access")
-		}
-	}
+	// ADR-23 R63.1: the first-account command seeds an installation
+	// operator when the application serves an installation realm (Defender
+	// with Tenancy), otherwise the owner of the one tenant (Defender alone).
+	accounts := accessfixture.AccountRealm(t, app)
 	access := repositories.NewAuthorization()
-	// Run the registered production seeders independently of db:seed, then
-	// use the persisted catalogue to verify the composed administrator.
-	registry, err := module.Of(app)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, declaration := range coredatabase.Seeders.All(registry) {
-		signature := declaration.Signature()
-		native := app.MakeSeeder().GetSeeder(signature)
-		if native == nil {
-			t.Fatalf("registered production seeder %s is missing", signature)
+	var admin *accessdomain.User
+	var hash string
+	if accounts.Served {
+		config.Add("AUTH_SEED_EMAIL", "")
+		config.Add("AUTH_SEED_PASSWORD", "")
+		if err := (&seeders.UserSeeder{}).Run(); err != nil {
+			t.Fatal(err)
 		}
-		if err := native.Run(); err != nil {
-			t.Fatalf("seed %s: %v", signature, err)
+		initialCount, err := app.MakeOrm().Query().Model(&entities.User{}).Count()
+		if err != nil || initialCount != 0 {
+			t.Fatalf("unconfigured seeding created users: %d, %v", initialCount, err)
 		}
-	}
-	// Reports is an independent test catalogue, not an installed module in
-	// this fixture. Use Core's actual owner-checked persistence boundary.
-	for i := 0; i < 2; i++ {
-		if err := authz.SeedPermissions("reports", []coresecurity.Permission{
-			{Name: "reports.definitions.view", Label: "View module reports"},
-		}); err != nil {
+		config.Add("AUTH_SEED_EMAIL", "admin@example.test")
+		if err := (&seeders.UserSeeder{}).Run(); err == nil {
+			t.Fatal("partial seed credentials were accepted")
+		}
+		config.Add("AUTH_SEED_PASSWORD", password)
+		// A role created before seeding without a display name keeps its description.
+		existingMember := entities.Role{Name: "member", Description: "Existing member description"}
+		if err := app.MakeOrm().Query().Create(&existingMember); err != nil {
+			t.Fatal(err)
+		}
+		// Standalone user seeding creates missing roles before associating users.
+		if err := (&seeders.UserSeeder{}).Run(); err != nil {
+			t.Fatalf("user seeder failed to create missing roles: %v", err)
+		}
+		var beforeRelations []entities.User
+		if err := app.MakeOrm().Query().With("Roles").With("Permissions").Where("email = ?", "admin@example.test").Get(&beforeRelations); err != nil {
+			t.Fatal(err)
+		}
+		if len(beforeRelations) != 1 || len(beforeRelations[0].Roles) != 1 || beforeRelations[0].Roles[0].Name != "administrator" || beforeRelations[0].Roles[0].ID == 0 || len(beforeRelations[0].Permissions) != 0 {
+			t.Fatal("user seeder did not attach the persisted administrator role")
+		}
+		// Role seeding grants only persisted rows. It must not repair the catalogue.
+		if _, err := app.MakeOrm().Query().Where("name = ?", "access.users.create").Delete(&entities.Permission{}); err != nil {
 			t.Fatal(err)
 		}
 		if err := (&seeders.RoleSeeder{}).Run(); err != nil {
 			t.Fatal(err)
 		}
-	}
-	if err := authz.SeedPermissions("reports", []coresecurity.Permission{
-		{Name: "reports.definitions.export", Label: "Export reports"},
-		{Name: "access.users.view", Label: "Conflicting owner"},
-	}); err == nil {
-		t.Fatal("permission ownership was silently reassigned")
-	}
-	exists, err := app.MakeOrm().Query().Model(&entities.Permission{}).Where("name = ?", "reports.definitions.export").Exists()
-	if err != nil || exists {
-		t.Fatalf("failed permission seed did not roll back: %v", err)
-	}
-	var expected []entities.Permission
-	if err := app.MakeOrm().Query().Find(&expected); err != nil {
-		t.Fatal(err)
-	}
-	// Keep the expected set by name so one missing and one unexpected grant
-	// cannot satisfy the assertion through an equal cardinality.
-	expectedNames := make(map[string]bool, len(expected))
-	for _, permission := range expected {
-		expectedNames[permission.Name] = true
-	}
-	users := repositories.NewUsers()
-	if err := app.MakeArtisan().Call("db:seed"); err != nil {
-		t.Fatal(err)
-	}
-	admin, err := users.FindByEmail(context.Background(), "admin@example.test")
-	if err != nil {
-		t.Fatal(err)
-	}
-	originalHash := admin.PasswordHash
-	config.Add("AUTH_SEED_EMAIL", " ADMIN@Example.Test ")
-	config.Add("AUTH_SEED_PASSWORD", "replacement-password-must-not-be-used")
-	config.Add("AUTH_SEED_NAME", "Replacement name must not be used")
-	for i := 0; i < 2; i++ {
-		if err := app.MakeArtisan().Call("db:seed --seeder=AccessUserSeeder"); err != nil {
+		if exists, err := app.MakeOrm().Query().Model(&entities.Permission{}).Where("name = ?", "access.users.create").Exists(); err != nil || exists {
+			t.Fatalf("role seeder materialized a missing permission: %v, %v", exists, err)
+		}
+		// Catalogue repair belongs to modules:apply, which does not grant it.
+		if err := app.MakeArtisan().Call("modules:apply"); err != nil {
 			t.Fatal(err)
 		}
-	}
-
-	admin, err = users.FindByID(context.Background(), admin.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if admin.PasswordHash != originalHash || admin.Name != "Sample administrator" || admin.Roles[0].DisplayName != "Administrator" {
-		t.Fatal("targeted seeding replaced existing credentials or account name")
-	}
-	if !allowed(t, access, admin.ID, "core.home.view") || !allowed(t, access, admin.ID, "reports.definitions.view") || len(admin.Roles) != 1 || len(admin.EffectivePermissions()) != len(expectedNames) {
-		t.Fatalf("inherited/module grants missing: %#v", admin)
-	}
-	for _, permission := range admin.EffectivePermissions() {
-		if !expectedNames[permission.Name] {
-			t.Fatalf("unexpected inherited permission %s", permission.Name)
+		if allowed(t, repositories.NewAuthorization(), beforeRelations[0].ID, "access.users.create") {
+			t.Fatal("catalogue application granted the restored permission")
 		}
+		if err := (&seeders.RoleSeeder{}).Run(); err != nil {
+			t.Fatal(err)
+		}
+		total, err := app.MakeOrm().Query().Model(&entities.Permission{}).Count()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var seededRoles []entities.Role
+		if err := app.MakeOrm().Query().With("Permissions").Get(&seededRoles); err != nil {
+			t.Fatal(err)
+		}
+		if len(seededRoles) != 2 {
+			t.Fatalf("generic role catalogue = %d roles, want administrator and member", len(seededRoles))
+		}
+		for _, role := range seededRoles {
+			if role.DisplayName == "" {
+				t.Fatalf("missing display name for %s", role.Name)
+			}
+			if role.Name == "administrator" {
+				if int64(len(role.Permissions)) != total {
+					t.Fatal("role seeder did not grant every persisted permission")
+				}
+			} else if len(role.Permissions) != 0 {
+				t.Fatalf("tenant role %s received implicit grants", role.Name)
+			}
+		}
+		var head entities.Role
+		if err := app.MakeOrm().Query().Where("name = ?", "member").FirstOrFail(&head); err != nil {
+			t.Fatal(err)
+		}
+		if head.DisplayName != "Member" || head.Description != "Existing member description" {
+			t.Fatal("role seeder did not fill a missing title while preserving its description")
+		}
+		if _, err := app.MakeOrm().Query().Model(&head).Update("display_name", "Colleague"); err != nil {
+			t.Fatal(err)
+		}
+		if err := (&seeders.RoleSeeder{}).Run(); err != nil {
+			t.Fatal(err)
+		}
+		if err := app.MakeOrm().Query().Where("name = ?", "member").FirstOrFail(&head); err != nil {
+			t.Fatal(err)
+		}
+		if head.DisplayName != "Colleague" {
+			t.Fatal("role seeder overwrote the tenant's custom title")
+		}
+		// Selecting the module DatabaseSeeder must execute its children itself.
+		if err := app.MakeArtisan().Call("db:seed --seeder=AccessDatabaseSeeder"); err != nil {
+			t.Fatal(err)
+		}
+		var seededUsers []entities.User
+		if err := app.MakeOrm().Query().Where("email = ?", "admin@example.test").Get(&seededUsers); err != nil || len(seededUsers) != 1 {
+			t.Fatalf("module DatabaseSeeder did not run its children: %v", err)
+		}
+		var generated []entities.User
+		if err := facades.Orm().Factory().Count(2).Make(&generated); err != nil {
+			t.Fatal(err)
+		}
+		for _, user := range generated {
+			if user.ID != 0 || user.Name == "" || !strings.HasSuffix(user.Email, "@example.test") || !facades.Hash().Check("password", user.Password) {
+				t.Fatal("factory did not generate valid unpersisted test attributes")
+			}
+		}
+		count, err := app.MakeOrm().Query().Model(&entities.User{}).Count()
+		if err != nil || count != 1 {
+			t.Fatalf("production seeder or Make created fake users: count=%d err=%v", count, err)
+		}
+		hash, err = facades.Hash().Make(password)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var sampleUsers []entities.User
+		if err := facades.Orm().Factory().Count(2).Create(&sampleUsers, map[string]any{"Password": hash}); err != nil {
+			t.Fatal(err)
+		}
+		if len(sampleUsers) != 2 || sampleUsers[0].Email == sampleUsers[1].Email {
+			t.Fatal("factory did not create distinct users")
+		}
+		for _, sample := range sampleUsers {
+			if sample.ID == 0 || !facades.Hash().Check(password, sample.Password) || len(sample.Roles) != 0 || len(sample.Permissions) != 0 {
+				t.Fatal("factory password override, persistence or unprivileged defaults failed")
+			}
+			if allowed(t, repositories.NewAuthorization(), sample.ID, "core.home.view") {
+				t.Fatal("factory granted dashboard access")
+			}
+		}
+		// Run the registered production seeders independently of db:seed, then
+		// use the persisted catalogue to verify the composed administrator.
+		registry, err := module.Of(app)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, declaration := range coredatabase.Seeders.All(registry) {
+			signature := declaration.Signature()
+			native := app.MakeSeeder().GetSeeder(signature)
+			if native == nil {
+				t.Fatalf("registered production seeder %s is missing", signature)
+			}
+			if err := native.Run(); err != nil {
+				t.Fatalf("seed %s: %v", signature, err)
+			}
+		}
+		// Reports is an independent test catalogue, not an installed module in
+		// this fixture. Use the actual owner-checked persistence boundary: the
+		// installation catalogue of the bound security.catalogue (ADR-23 R42).
+		catalogue, err := facades.Resolve[coresecurity.Catalogue](coresecurity.CatalogueBinding)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := 0; i < 2; i++ {
+			if _, err := catalogue.Sync(context.Background(), "reports", []coresecurity.Permission{
+				{Name: "reports.definitions.view", Label: "View module reports", Available: coresecurity.InstallationOnly},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if err := (&seeders.RoleSeeder{}).Run(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := catalogue.Sync(context.Background(), "reports", []coresecurity.Permission{
+			{Name: "reports.definitions.export", Label: "Export reports", Available: coresecurity.InstallationOnly},
+			{Name: "access.users.view", Label: "Conflicting owner", Available: coresecurity.InstallationOnly},
+		}); err == nil {
+			t.Fatal("permission ownership was silently reassigned")
+		}
+		exists, err := app.MakeOrm().Query().Model(&entities.Permission{}).Where("name = ?", "reports.definitions.export").Exists()
+		if err != nil || exists {
+			t.Fatalf("failed permission seed did not roll back: %v", err)
+		}
+		var expected []entities.Permission
+		if err := app.MakeOrm().Query().Find(&expected); err != nil {
+			t.Fatal(err)
+		}
+		// Keep the expected set by name so one missing and one unexpected grant
+		// cannot satisfy the assertion through an equal cardinality.
+		expectedNames := make(map[string]bool, len(expected))
+		for _, permission := range expected {
+			expectedNames[permission.Name] = true
+		}
+		users := repositories.NewUsers()
+		if err := app.MakeArtisan().Call("db:seed"); err != nil {
+			t.Fatal(err)
+		}
+		admin, err = users.FindByEmail(context.Background(), "admin@example.test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		originalHash := admin.PasswordHash
+		config.Add("AUTH_SEED_EMAIL", " ADMIN@Example.Test ")
+		config.Add("AUTH_SEED_PASSWORD", "replacement-password-must-not-be-used")
+		config.Add("AUTH_SEED_NAME", "Replacement name must not be used")
+		for i := 0; i < 2; i++ {
+			if err := app.MakeArtisan().Call("db:seed --seeder=AccessUserSeeder"); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		admin, err = users.FindByID(context.Background(), admin.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if admin.PasswordHash != originalHash || admin.Name != "Sample administrator" || admin.Roles[0].DisplayName != "Administrator" {
+			t.Fatal("targeted seeding replaced existing credentials or account name")
+		}
+		if !allowed(t, access, admin.ID, "core.home.view") || !allowed(t, access, admin.ID, "reports.definitions.view") || len(admin.Roles) != 1 || len(admin.EffectivePermissions()) != len(expectedNames) {
+			t.Fatalf("inherited/module grants missing: %#v", admin)
+		}
+		for _, permission := range admin.EffectivePermissions() {
+			if !expectedNames[permission.Name] {
+				t.Fatalf("unexpected inherited permission %s", permission.Name)
+			}
+		}
+		var storedRoles []entities.Role
+		if err := app.MakeOrm().Query().With("Users").With("Permissions").Get(&storedRoles); err != nil {
+			t.Fatal(err)
+		}
+		if len(storedRoles) != 2 {
+			t.Fatalf("roles duplicated: %d", len(storedRoles))
+		}
+		var permissions []entities.Permission
+		if err := app.MakeOrm().Query().With("Roles").Get(&permissions); err != nil {
+			t.Fatal(err)
+		}
+		if len(permissions) != len(expectedNames) {
+			t.Fatalf("permissions duplicated: %d", len(permissions))
+		}
+
+	} else {
+		admin, hash = firstAccountInTheOneTenant(t, app, accounts, password)
 	}
-	var storedRoles []entities.Role
-	if err := app.MakeOrm().Query().With("Users").With("Permissions").Get(&storedRoles); err != nil {
-		t.Fatal(err)
+	adminRoleName, _ := accounts.AdministratorRole()
+	// allowedIn answers for an account of the realm in its scope.
+	allowedIn := func(id uint, name string) bool {
+		t.Helper()
+		var ok bool
+		accounts.Do(t, func(ctx context.Context) {
+			var err error
+			ok, err = access.Allows(ctx, id, name)
+			if err != nil {
+				t.Fatal(err)
+			}
+		})
+		return ok
 	}
-	if len(storedRoles) != 2 {
-		t.Fatalf("roles duplicated: %d", len(storedRoles))
-	}
-	var permissions []entities.Permission
-	if err := app.MakeOrm().Query().With("Roles").Get(&permissions); err != nil {
-		t.Fatal(err)
-	}
-	if len(permissions) != len(expectedNames) {
-		t.Fatalf("permissions duplicated: %d", len(permissions))
+	findAccount := func(email string) (*accessdomain.User, error) {
+		t.Helper()
+		var user *accessdomain.User
+		var err error
+		accounts.Users(t, func(ctx context.Context, users accessfixture.RealmUsers) {
+			user, err = users.FindByEmail(ctx, email)
+			if err == nil {
+				user, err = users.Get(ctx, user.ID)
+			}
+		})
+		return user, err
 	}
 
 	request := func(method, path, body string, cookie *http.Cookie, token string) *http.Response {
@@ -445,17 +486,9 @@ func TestAuthorizationSeedingRelationsAndBackendLogin(t *testing.T) {
 	}
 
 	// Revocation takes effect immediately; the role name does not bypass it.
-	var permission entities.Permission
-	if err := app.MakeOrm().Query().Where("name = ?", "core.home.view").FirstOrFail(&permission); err != nil {
-		t.Fatal(err)
-	}
-	var role entities.Role
-	if err := app.MakeOrm().Query().Where("name = ?", "administrator").FirstOrFail(&role); err != nil {
-		t.Fatal(err)
-	}
-	if err := app.MakeOrm().Query().Model(&role).Association("Permissions").Delete(&permission); err != nil {
-		t.Fatal(err)
-	}
+	homePermission := accounts.IDs(t, "permissions", "core.home.view")[0]
+	adminRole := accounts.IDs(t, "roles", adminRoleName)[0]
+	accounts.Exec(t, "DELETE FROM %s WHERE role_id = ? AND permission_id = ?", []string{"permission_role"}, adminRole, homePermission)
 	denied := request("GET", "/dashboard", "", cookie, "")
 	deniedHTML := body(denied)
 	if denied.StatusCode != 403 || !strings.Contains(deniedHTML, "This workspace needs permission") {
@@ -481,28 +514,29 @@ func TestAuthorizationSeedingRelationsAndBackendLogin(t *testing.T) {
 		t.Fatal("old Access permission redirected to Home without its Core grant")
 	}
 	// A direct permission_user grant independently restores access.
-	var user entities.User
-	if err := app.MakeOrm().Query().Where("id = ?", admin.ID).FirstOrFail(&user); err != nil {
-		t.Fatal(err)
+	if accounts.Served {
+		accounts.Exec(t, "INSERT INTO %s (permission_id, user_id) VALUES (?, ?)", []string{"permission_user"}, homePermission, admin.ID)
+	} else {
+		accounts.Exec(t, "INSERT INTO %s (tenant_id, permission_id, user_id) VALUES (?, ?, ?)", []string{"permission_user"}, accounts.Tenant, homePermission, admin.ID)
 	}
-	if err := app.MakeOrm().Query().Model(&user).Association("Permissions").Append(&permission); err != nil {
-		t.Fatal(err)
-	}
-	direct, err := users.FindByID(context.Background(), admin.ID)
-	if err != nil || !allowed(t, access, direct.ID, "core.home.view") {
-		t.Fatalf("direct grant missing: %v", err)
+	if !allowedIn(admin.ID, "core.home.view") {
+		t.Fatal("direct grant missing")
 	}
 	restored := request("GET", "/dashboard", "", cookie, "")
 	body(restored)
 	if restored.StatusCode != 200 {
 		t.Fatalf("direct grant backend=%d", restored.StatusCode)
 	}
-	var directPermissions []entities.Permission
-	if err := app.MakeOrm().Query().With("Users").Where("name = ?", "core.home.view").Get(&directPermissions); err != nil {
-		t.Fatal(err)
-	}
-	if len(directPermissions) != 1 || len(directPermissions[0].Users) != 1 {
-		t.Fatal("inverse permission_user relationship missing")
+	if accounts.Served {
+		var directPermissions []entities.Permission
+		if err := app.MakeOrm().Query().With("Users").Where("name = ?", "core.home.view").Get(&directPermissions); err != nil {
+			t.Fatal(err)
+		}
+		if len(directPermissions) != 1 || len(directPermissions[0].Users) != 1 {
+			t.Fatal("inverse permission_user relationship missing")
+		}
+	} else if n := accounts.Count(t, "permission_user", "permission_id = ? AND user_id = ?", homePermission, admin.ID); n != 1 {
+		t.Fatalf("direct grant rows = %d", n)
 	}
 	// Fetch the new CSRF token after login rotated the session, as a browser does.
 	registerPage := request("GET", "/register", "", cookie, "")
@@ -537,8 +571,8 @@ func TestAuthorizationSeedingRelationsAndBackendLogin(t *testing.T) {
 	if regularLogin.StatusCode != 303 || regularLogin.Header.Get("Location") != "/account" {
 		t.Fatalf("regular login = %d %q", regularLogin.StatusCode, regularLogin.Header.Get("Location"))
 	}
-	regular, err := users.FindByEmail(context.Background(), "regular@example.test")
-	if err != nil || allowed(t, access, regular.ID, "core.home.view") || len(regular.Roles) != 0 {
+	regular, err := findAccount("regular@example.test")
+	if err != nil || allowedIn(regular.ID, "core.home.view") || len(regular.Roles) != 0 {
 		t.Fatalf("registration escalated access: %v", err)
 	}
 	ordinary := request("GET", "/dashboard", "", cookie, "")
@@ -730,32 +764,96 @@ func TestAuthorizationSeedingRelationsAndBackendLogin(t *testing.T) {
 
 	// MAINT-012: grants to missing roles or permissions fail inside the
 	// transaction, so no account or partial grant is written.
-	for name, access := range map[string]accesscontracts.UserAccess{
+	for name, grants := range map[string]accesscontracts.UserAccess{
 		"role":       {RoleIDs: []uint{987654321}},
 		"permission": {PermissionIDs: []uint{987654321}},
 	} {
 		email := "dangling-" + name + "@example.test"
-		err := users.CreateWithAccess(context.Background(), &accessdomain.User{Name: "Dangling", Email: email, PasswordHash: hash}, access)
-		if !errors.Is(err, accesscontracts.ErrRoleNotFound) && !errors.Is(err, accesscontracts.ErrPermissionNotFound) {
-			t.Fatalf("dangling %s grant: %v", name, err)
-		}
-		if exists, err := users.EmailExists(context.Background(), email); err != nil || exists {
-			t.Fatalf("dangling %s grant left an account: %t %v", name, exists, err)
-		}
+		accounts.Users(t, func(ctx context.Context, users accessfixture.RealmUsers) {
+			err := users.CreateWithAccess(ctx, &accessdomain.User{Name: "Dangling", Email: email, PasswordHash: hash}, grants)
+			if !errors.Is(err, accesscontracts.ErrRoleNotFound) && !errors.Is(err, accesscontracts.ErrPermissionNotFound) {
+				t.Fatalf("dangling %s grant: %v", name, err)
+			}
+			if exists, err := users.EmailExists(ctx, email); err != nil || exists {
+				t.Fatalf("dangling %s grant left an account: %t %v", name, exists, err)
+			}
+		})
 	}
 }
 
-func landlordAccountPorts(value any) bool {
-	_, lookup := value.(corecontracts.LandlordAccounts)
-	_, directory := value.(corecontracts.LandlordAccountDirectory)
-	return lookup && directory
-}
-
-func allowed(t *testing.T, checker corecontracts.PermissionChecker, id uint, name string) bool {
+func allowed(t *testing.T, checker accesscontracts.AccountPermissions, id uint, name string) bool {
 	t.Helper()
 	ok, err := checker.Allows(context.Background(), id, name)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return ok
+}
+
+// firstAccountInTheOneTenant checks Defender's first-account command in an
+// application without a tenancy provider (ADR-23 R63.1): no account without
+// AUTH_SEED_*, an error for a partial configuration, then the owner of the
+// one tenant, active with the given password and owner standing, with no
+// installation account; a second run changes nothing. It returns the owner
+// and the hash of password.
+func firstAccountInTheOneTenant(t *testing.T, app foundation.Application, accounts accessfixture.Realm, password string) (*accessdomain.User, string) {
+	t.Helper()
+	config := facades.Config()
+	config.Add("AUTH_SEED_EMAIL", "")
+	config.Add("AUTH_SEED_PASSWORD", "")
+	if err := (&seeders.UserSeeder{}).Run(); err != nil {
+		t.Fatal(err)
+	}
+	if n := accounts.Count(t, "users", "1 = 1"); n != 0 {
+		t.Fatalf("unconfigured seeding created %d accounts", n)
+	}
+	config.Add("AUTH_SEED_EMAIL", "admin@example.test")
+	if err := (&seeders.UserSeeder{}).Run(); err == nil {
+		t.Fatal("partial seed credentials were accepted")
+	}
+	config.Add("AUTH_SEED_PASSWORD", password)
+	if err := app.MakeArtisan().Call("db:seed"); err != nil {
+		t.Fatal(err)
+	}
+	owner := accounts.Account(t, "admin@example.test")
+	ownerRole, _ := accounts.AdministratorRole()
+	if !owner.Active() || owner.Name != "Sample administrator" || len(owner.Roles) != 1 || owner.Roles[0].Name != ownerRole || !facades.Hash().Check(password, owner.PasswordHash) {
+		t.Fatalf("first account = %+v; want the active owner of tenant %d", owner, accounts.Tenant)
+	}
+	if n, err := app.MakeOrm().Query().Model(&entities.User{}).Count(); err != nil || n != 0 {
+		t.Fatalf("installation accounts = %d, %v; want none", n, err)
+	}
+	// A permission synced after the command is the owner's too (R43).
+	catalogue, err := facades.Resolve[coresecurity.Catalogue](coresecurity.CatalogueBinding)
+	if err != nil {
+		t.Fatal(err)
+	}
+	accounts.Do(t, func(ctx context.Context) {
+		if _, err := catalogue.Sync(ctx, "reports", []coresecurity.Permission{{Name: "reports.definitions.view", Label: "View module reports", Available: coresecurity.Everywhere}}); err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{"access.users.invite", "reports.definitions.view", "core.home.view"} {
+			if ok, err := repositories.NewAuthorization().Allows(ctx, owner.ID, name); err != nil || !ok {
+				t.Fatalf("owner Allows(%s) = %v, %v", name, ok, err)
+			}
+		}
+	})
+	// A second run changes nothing: no new password, name or role.
+	config.Add("AUTH_SEED_EMAIL", " ADMIN@Example.Test ")
+	config.Add("AUTH_SEED_PASSWORD", "replacement-password-must-not-be-used")
+	config.Add("AUTH_SEED_NAME", "Replacement name must not be used")
+	for i := 0; i < 2; i++ {
+		if err := app.MakeArtisan().Call("db:seed --seeder=AccessUserSeeder"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	again := accounts.Account(t, "admin@example.test")
+	if again.PasswordHash != owner.PasswordHash || again.Name != owner.Name || len(again.Roles) != 1 || accounts.Count(t, "users", "1 = 1") != 1 {
+		t.Fatalf("a second run changed the owner: %+v", again)
+	}
+	hash, err := facades.Hash().Make(password)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return again, hash
 }

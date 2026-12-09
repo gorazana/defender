@@ -181,3 +181,6 @@ func parseGuardID(raw string) (uint, error) {
 	}
 	return uint(id), nil
 }
+
+// hmacEqual compares two stamps in constant time.
+func hmacEqual(a, b string) bool { return hmac.Equal([]byte(a), []byte(b)) }

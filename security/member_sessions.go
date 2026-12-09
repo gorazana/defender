@@ -4,18 +4,18 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
+
 	frameworkauth "github.com/goravel/framework/auth"
 	contractauth "github.com/goravel/framework/contracts/auth"
 	contractshttp "github.com/goravel/framework/contracts/http"
 	frameworksession "github.com/goravel/framework/session"
-	corecontracts "github.com/gorazana/core/contracts"
 	"github.com/gorazana/core/facades"
 	corehttp "github.com/gorazana/core/http"
 	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/defender/contracts"
 	"github.com/gorazana/defender/database/repositories"
 	"github.com/gorazana/defender/domain"
-	"strconv"
 )
 
 // RegisterMemberGuard registers Goravel's provider/guard factories. Each factory
@@ -59,7 +59,7 @@ func (p *MemberUserProvider) GetID(user any) (any, error) {
 	default:
 		return nil, errors.New("tenant guard expects an auth domain user")
 	}
-	if corecontracts.IdentityKindOf(id) != corecontracts.IdentityHuman {
+	if id == 0 {
 		return nil, contracts.ErrUserNotFound
 	}
 	if _, err := p.Users.FindByID(p.Context, id); err != nil {
@@ -73,7 +73,7 @@ func (p *MemberUserProvider) RetriveByID(target any, id any) error {
 		return errors.New("tenant guard requires *domain.User")
 	}
 	n, err := strconv.ParseUint(fmt.Sprint(id), 10, strconv.IntSize)
-	if err != nil || corecontracts.IdentityKindOf(uint(n)) != corecontracts.IdentityHuman {
+	if err != nil || n == 0 {
 		return contracts.ErrUserNotFound
 	}
 	user, err := p.Users.FindByID(p.Context, uint(n))
@@ -91,9 +91,6 @@ type MemberSessions struct{}
 var _ contracts.Session = (*MemberSessions)(nil)
 
 func (s *MemberSessions) Login(ctx context.Context, id uint) error {
-	if corecontracts.IdentityKindOf(id) != corecontracts.IdentityHuman {
-		return contracts.ErrUserNotFound
-	}
 	request, err := sessionRequest(ctx)
 	if err != nil {
 		return err
@@ -147,17 +144,6 @@ func (s *MemberSessions) UserID(ctx context.Context) (uint, error) {
 	id, err := parseGuardID(raw)
 	if err != nil {
 		return 0, err
-	}
-	if kind := corecontracts.IdentityKindOf(id); kind == corecontracts.IdentityService || kind == corecontracts.IdentityUnknown {
-		return 0, contracts.ErrUserNotFound
-	}
-	if corecontracts.IsSupportIdentity(id) {
-		// A support identity has no account: only its active support
-		// session authenticates it, rechecked on every request (support.go).
-		if !supportIdentity(ctx, id) {
-			return 0, contracts.ErrUserNotFound
-		}
-		return id, nil
 	}
 	credential, err := memberCredential(ctx)
 	if err != nil {

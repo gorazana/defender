@@ -6,8 +6,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	frameworkdb "github.com/goravel/framework/database/db"
 	"time"
+
+	frameworkdb "github.com/goravel/framework/database/db"
 
 	corecontracts "github.com/gorazana/core/contracts"
 	coredatabase "github.com/gorazana/core/database"
@@ -27,9 +28,9 @@ func ErasedEmail(id uint) string { return fmt.Sprintf("erased-%d@erased.invalid"
 // Privacy (core PersonalDataProvider), in the tenant of ctx.
 type PersonalData struct{}
 
-func (PersonalData) user(t coredatabase.TenantDB, id uint) (*entities.MemberUser, error) {
+func (PersonalData) user(t coredatabase.Tx, id uint) (*entities.MemberUser, error) {
 	var rows []entities.MemberUser
-	if err := t.Model(&entities.MemberUser{}).Where("id = ?", id).Limit(1).Find(&rows); err != nil {
+	if err := t.Query().Model(&entities.MemberUser{}).Where("id = ?", id).Limit(1).Find(&rows); err != nil {
 		return nil, err
 	}
 	if len(rows) == 0 {
@@ -38,9 +39,9 @@ func (PersonalData) user(t coredatabase.TenantDB, id uint) (*entities.MemberUser
 	return &rows[0], nil
 }
 
-func (PersonalData) roles(t coredatabase.TenantDB, id uint) ([]entities.MemberRole, error) {
+func (PersonalData) roles(t coredatabase.Tx, id uint) ([]entities.MemberRole, error) {
 	var ids []uint
-	if err := t.Model(&entities.MemberRoleUser{}).Where("user_id = ?", id).Pluck("role_id", &ids); err != nil {
+	if err := t.Query().Model(&entities.MemberRoleUser{}).Where("user_id = ?", id).Pluck("role_id", &ids); err != nil {
 		return nil, err
 	}
 	if len(ids) == 0 {
@@ -51,7 +52,7 @@ func (PersonalData) roles(t coredatabase.TenantDB, id uint) ([]entities.MemberRo
 		values = append(values, v)
 	}
 	var roles []entities.MemberRole
-	err := t.Model(&entities.MemberRole{}).WhereIn("id", values).Order("name").Find(&roles)
+	err := t.Query().Model(&entities.MemberRole{}).WhereIn("id", values).Order("name").Find(&roles)
 	return roles, err
 }
 
@@ -68,7 +69,7 @@ func (p PersonalData) Export(ctx context.Context, subject corecontracts.PrivacyS
 	if id == 0 {
 		return nil, corecontracts.ErrPersonalDataUnsupported
 	}
-	t, err := facades.TenantDB(ctx)
+	t, err := coredatabase.Scoped(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -89,7 +90,7 @@ func (p PersonalData) Export(ctx context.Context, subject corecontracts.PrivacyS
 		"last_sign_in_at": stamp(user.LastSignInAt), "email_verified_at": stamp(user.EmailVerifiedAt), "password_changed_at": stamp(user.PasswordChangedAt),
 		"two_step_enabled": user.MfaEnabledAt != nil, "roles": names}
 	var sessions []entities.MemberAccountSession
-	if err := t.Model(&entities.MemberAccountSession{}).Where("user_id = ?", id).Order("created_at DESC").Find(&sessions); err != nil {
+	if err := t.Query().Model(&entities.MemberAccountSession{}).Where("user_id = ?", id).Order("created_at DESC").Find(&sessions); err != nil {
 		return nil, err
 	}
 	history := []map[string]any{}
@@ -131,7 +132,7 @@ func (p PersonalData) Holds(ctx context.Context, subject corecontracts.PrivacySu
 	if id == 0 {
 		return nil, corecontracts.ErrPersonalDataUnsupported
 	}
-	t, err := facades.TenantDB(ctx)
+	t, err := coredatabase.Scoped(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -163,7 +164,7 @@ func (p PersonalData) Erase(ctx context.Context, subject corecontracts.PrivacySu
 	if mode == corecontracts.PrivacyDelete {
 		report.Codes = append(report.Codes, "access.privacy_account_retained")
 	}
-	t, err := facades.TenantDB(ctx)
+	t, err := coredatabase.Scoped(ctx)
 	if err != nil {
 		return report, err
 	}
@@ -180,13 +181,13 @@ func (p PersonalData) Erase(ctx context.Context, subject corecontracts.PrivacySu
 	if err != nil {
 		return report, err
 	}
-	err = t.Transaction(func(tx coredatabase.TenantDB) error {
+	err = t.Transaction(func(tx coredatabase.Tx) error {
 		if _, err := tx.Table("member_users").Where("id = ?", id).Update("status", frameworkdb.Raw("status")); err != nil {
 			return err
 		}
 		removed := 0
-		for _, model := range []coredatabase.TenantOwned{&entities.MemberRoleUser{}, &entities.MemberPermissionUser{}, &entities.MemberAccountSession{}, &entities.MemberAccountToken{}, &entities.MemberAccountAvatar{}, &entities.MemberPersonAccount{}} {
-			res, err := tx.Model(model).Where("user_id = ?", id).Delete(model)
+		for _, model := range []ownedRow{&entities.MemberRoleUser{}, &entities.MemberPermissionUser{}, &entities.MemberAccountSession{}, &entities.MemberAccountToken{}, &entities.MemberAccountAvatar{}, &entities.MemberPersonAccount{}} {
+			res, err := tx.Query().Model(model).Where("user_id = ?", id).Delete(model)
 			if err != nil {
 				return err
 			}

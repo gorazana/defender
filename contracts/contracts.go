@@ -60,13 +60,9 @@ type UserDirectory interface {
 	CreateWithAccess(ctx context.Context, user *domain.User, access UserAccess) error
 	// UpdateWithAccess saves name, email and audit fields and replaces access.
 	UpdateWithAccess(ctx context.Context, user *domain.User, access UserAccess) error
-	// UpdatePassword stores a new hash, ends every signed-in session of the
-	// account and sets whether the person must choose their own password
-	// (true when someone else chose it: a generated temporary password).
-	UpdatePassword(ctx context.Context, id uint, hash string, updatedBy uint, changeRequired bool) error
-	// PasswordChangeRequired reports whether the account holds a temporary
-	// password its owner must replace before doing anything else.
-	PasswordChangeRequired(ctx context.Context, id uint) (bool, error)
+	// UpdatePassword stores a new hash and ends every signed-in session of
+	// the account.
+	UpdatePassword(ctx context.Context, id uint, hash string, updatedBy uint) error
 	Delete(ctx context.Context, id uint) error
 	Count(ctx context.Context) (int64, error)
 	Recent(ctx context.Context, limit int) ([]domain.User, error)
@@ -185,6 +181,9 @@ type AccountToken struct {
 	Hash      string
 	ExpiresAt time.Time
 	CreatedAt time.Time
+	// Mailed: the issuing call handed the link to a delivering mailer
+	// (ADR-23 R64.3 §4). Recorded at issue, never changed.
+	Mailed bool
 }
 
 // AccountTokens stores single-use tokens in the context's realm.
@@ -209,6 +208,13 @@ type AccountTokens interface {
 	// meanwhile, or the account no longer has the token's address or the
 	// expected status (invited for an invitation, active for a reset).
 	Redeem(ctx context.Context, redemption Redemption) (bool, error)
+	// Revoke withdraws every unused token of the person for purpose and
+	// reports how many it withdrew (ADR-23 R62.2).
+	Revoke(ctx context.Context, userID uint, purpose string, now time.Time) (int, error)
+	// Pending lists the unused, unexpired tokens of purpose, oldest first,
+	// at most limit (ADR-23 R62.2). Only hashes are stored, so none carries
+	// its secret.
+	Pending(ctx context.Context, purpose string, now time.Time, limit int) ([]AccountToken, error)
 }
 
 // Redemption is one use of a reset or invitation token.

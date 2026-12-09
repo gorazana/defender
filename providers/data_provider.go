@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 
+	coresecurity "github.com/gorazana/core/contracts/security"
+
 	corecontracts "github.com/gorazana/core/contracts"
 	"github.com/gorazana/core/module"
 	"github.com/gorazana/defender/contracts"
@@ -29,7 +31,7 @@ func (*AccessDataProvider) Integrates() []string {
 
 func (*AccessDataProvider) Relationship() binding.Relationship {
 	return binding.Relationship{
-		Dependencies: []string{corecontracts.DataRegistryBinding, corecontracts.PermissionCheckerBinding, contracts.PasswordHasherBinding},
+		Dependencies: []string{corecontracts.DataRegistryBinding, coresecurity.PermissionsBinding, contracts.PasswordHasherBinding},
 	}
 }
 
@@ -64,7 +66,9 @@ func inviteImported(app foundation.Application, ctx context.Context, emails []st
 		if err != nil {
 			return err
 		}
-		if err := invitations.Invite(ctx, user, security.InviteMail(ctx)); err != nil && !errors.Is(err, usecases.ErrTooManyRequests) && !errors.Is(err, usecases.ErrNotInvited) {
+		// Mail only: an import shows no link; without mail the account is
+		// given a link from the users page (New link).
+		if _, err := invitations.IssueInvite(ctx, user, usecases.MailOnly); err != nil && !errors.Is(err, usecases.ErrTooManyRequests) && !errors.Is(err, usecases.ErrNotInvited) && !errors.Is(err, usecases.ErrMailNotReady) {
 			return err
 		}
 	}
@@ -73,8 +77,8 @@ func inviteImported(app foundation.Application, ctx context.Context, emails []st
 
 func integrationAccounts(app foundation.Application) *documents.Accounts {
 	accounts := documents.NewAccounts()
-	accounts.Checker = func() (corecontracts.PermissionChecker, error) {
-		return resolveIntegration[corecontracts.PermissionChecker](app, corecontracts.PermissionCheckerBinding)
+	accounts.Checker = func() (contracts.AccountPermissions, error) {
+		return security.AccountChecker{}, nil
 	}
 	accounts.Passwords = func() (contracts.PasswordHasher, error) {
 		return resolveIntegration[contracts.PasswordHasher](app, contracts.PasswordHasherBinding)

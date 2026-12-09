@@ -2,13 +2,8 @@ package repositories
 
 import (
 	"context"
-	"errors"
-	coresecurity "github.com/gorazana/core/contracts/security"
-	"time"
 
-	corecontracts "github.com/gorazana/core/contracts"
 	coredatabase "github.com/gorazana/core/database"
-	"github.com/gorazana/core/facades"
 	"github.com/gorazana/defender/contracts"
 	"github.com/gorazana/defender/database/entities"
 	"github.com/gorazana/defender/database/mappers"
@@ -26,9 +21,9 @@ func (p *MemberPermissions) All(ctx context.Context) ([]domain.Permission, error
 	}
 	return p.all(p.db)
 }
-func (p *MemberPermissions) all(t coredatabase.TenantDB) ([]domain.Permission, error) {
+func (p *MemberPermissions) all(t coredatabase.Tx) ([]domain.Permission, error) {
 	var rows []entities.MemberPermission
-	if err := t.Model(&entities.MemberPermission{}).Order("module, name").Find(&rows); err != nil {
+	if err := t.Query().Model(&entities.MemberPermission{}).Order("module, name").Find(&rows); err != nil {
 		return nil, err
 	}
 	return mappers.MemberPermissionsToDomain(rows), nil
@@ -36,12 +31,12 @@ func (p *MemberPermissions) all(t coredatabase.TenantDB) ([]domain.Permission, e
 
 // some reads only the given permissions, in the order of all; no IDs read
 // nothing.
-func (p *MemberPermissions) some(t coredatabase.TenantDB, ids []uint) ([]domain.Permission, error) {
+func (p *MemberPermissions) some(t coredatabase.Tx, ids []uint) ([]domain.Permission, error) {
 	if len(ids) == 0 {
 		return []domain.Permission{}, nil
 	}
 	var rows []entities.MemberPermission
-	if err := t.Model(&entities.MemberPermission{}).WhereIn("id", anyIDs(ids)).Order("module, name").Find(&rows); err != nil {
+	if err := t.Query().Model(&entities.MemberPermission{}).WhereIn("id", anyIDs(ids)).Order("module, name").Find(&rows); err != nil {
 		return nil, err
 	}
 	return mappers.MemberPermissionsToDomain(rows), nil
@@ -51,7 +46,7 @@ func (p *MemberPermissions) Count(ctx context.Context) (int64, error) {
 	if scopeErr != nil {
 		return 0, scopeErr
 	}
-	return p.db.Model(&entities.MemberPermission{}).Count()
+	return p.db.Query().Model(&entities.MemberPermission{}).Count()
 }
 func (p *MemberPermissions) FindByIDs(ctx context.Context, ids []uint) ([]domain.Permission, error) {
 	p, scopeErr := p.at(ctx)
@@ -122,41 +117,6 @@ func (p *MemberPermissions) List(ctx context.Context) ([]contracts.PermissionSum
 	return out, nil
 }
 
-// EnsureMemberCatalogue is an explicit provisioning write, never invoked by a
-// read or login. Only auth-owned tenant abilities are accepted.
-func EnsureMemberCatalogue(ctx context.Context, definitions []coresecurity.Permission) error {
-	db, err := facades.TenantDB(ctx)
-	if err != nil {
-		return err
-	}
-	return ensureMemberCatalogue(db, definitions)
-}
-
-func ensureMemberCatalogue(db coredatabase.TenantDB, definitions []coresecurity.Permission) error {
-	for _, d := range definitions {
-		if !accessTenantPermission(d) {
-			return errors.New("permission is outside tenant catalogue")
-		}
-	}
-	return db.Transaction(func(tx coredatabase.TenantDB) error {
-		for _, d := range definitions {
-			id, err := tenantID()
-			if err != nil {
-				return err
-			}
-			now := time.Now().UTC()
-			// Conflict on the natural key preserves the stable identity and
-			// all grants; the builder has no upsert, so this is native SQL
-			// stamped with the tenant in scope.
-			if _, err := tx.Exec("INSERT INTO "+tx.Name("member_permissions")+" (tenant_id,id,name,module,description,created_at,updated_at) VALUES (?,?,?,?,?,?,?) ON CONFLICT (tenant_id,name) DO UPDATE SET module=excluded.module,description=excluded.description,updated_at=excluded.updated_at",
-				tx.TenantID, id, d.Name, permissionOwner(d.Name), d.Label, now, now); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-}
-
 type MemberAuthorization struct{ *memberDatabase }
 
 // Permissions returns the names of every permission an active account holds
@@ -184,13 +144,13 @@ func (a *MemberAuthorization) Permissions(ctx context.Context, userID uint) ([]s
 		" WHERE " + active
 	var names []string
 	err := a.db.Table("member_permissions").
-		Where("("+p+".id IN ("+direct+") OR "+p+".id IN ("+viaRole+"))", a.db.TenantID, userID, a.db.TenantID, userID).
+		Where("("+p+".id IN ("+direct+") OR "+p+".id IN ("+viaRole+"))", a.db.Tenant(), userID, a.db.Tenant(), userID).
 		Pluck("name", &names)
 	return names, err
 }
 
-var _ corecontracts.PermissionChecker = (*MemberAuthorization)(nil)
-var _ corecontracts.PermissionBatch = (*MemberAuthorization)(nil)
+var _ contracts.AccountPermissions = (*MemberAuthorization)(nil)
+var _ contracts.AccountPermissionBatch = (*MemberAuthorization)(nil)
 
 // allowsChunk bounds the IDs of one batch permission statement.
 const allowsChunk = 500

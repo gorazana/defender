@@ -5,15 +5,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	core "github.com/gorazana/core/contracts"
-	coresecurity "github.com/gorazana/core/contracts/security"
-	"github.com/gorazana/core/facades"
-	"github.com/gorazana/core/http/featuretest"
-	"github.com/gorazana/defender/contracts"
-	"github.com/gorazana/defender/database/entities"
-	"github.com/gorazana/defender/database/repositories"
-	"github.com/gorazana/defender/domain"
-	"github.com/gorazana/defender/usecases"
+	"github.com/gorazana/core/contracts/tenancy"
+	coredatabase "github.com/gorazana/core/database"
+	"github.com/gorazana/core/kernel/scope"
 	"net/url"
 	"path/filepath"
 	"strings"
@@ -21,6 +15,16 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	coresecurity "github.com/gorazana/core/contracts/security"
+	"github.com/gorazana/core/facades"
+	"github.com/gorazana/core/http/featuretest"
+	"github.com/gorazana/defender/contracts"
+	"github.com/gorazana/defender/database/entities"
+	"github.com/gorazana/defender/database/repositories"
+	"github.com/gorazana/defender/domain"
+	"github.com/gorazana/defender/testing/accounttest"
+	"github.com/gorazana/defender/usecases"
 )
 
 type session struct {
@@ -67,38 +71,49 @@ func Run(t *testing.T, dsn string) {
 		}
 	}
 	app := accessfixture.Boot(t)
+	// accounttest reads the owners' invitation links from captured mail.
+	accessfixture.InstallMail(app)
 	for _, cmd := range []string{"migrate", "migrate", accessfixture.InstallModulesCommand(t, app), "db:seed"} {
 		if e := app.MakeArtisan().Call(cmd); e != nil {
 			t.Fatal(e)
 		}
 	}
-	browser := featuretest.New(t, app.MakeRoute(), "localhost")
-	browser.Login("platform@example.test", password)
-	ops, e := facades.Resolve[core.TenantOperations](core.TenantOperationsBinding)
+	browser := accounttest.SignIn(t, app, "localhost", "platform@example.test", password)
+	var operators []uint
+	if e := facades.Orm().Query().Table("users").Where("email = ?", "platform@example.test").Pluck("id", &operators); e != nil || len(operators) != 1 {
+		t.Fatal("platform operator", operators, e)
+	}
+	operator := operators[0]
+	ops, e := facades.Resolve[tenancy.Tenants](tenancy.TenantsBinding)
 	if e != nil {
 		t.Fatal(e)
 	}
-	owners, _ := facades.Resolve[core.TenantAccounts](core.TenantAccountsBinding)
+	accounts, _ := facades.Resolve[coresecurity.Accounts](coresecurity.AccountsBinding)
+	catalogue, _ := facades.Resolve[coresecurity.Catalogue](coresecurity.CatalogueBinding)
 	passwords, _ := facades.Resolve[contracts.PasswordHasher](contracts.PasswordHasherBinding)
 	repo := repositories.ExternalIdentities{}
-	policy := core.ExternalProviderPolicy{ProviderID: "idp", AllowedDomains: []string{"example.test"}}
-	identity := core.VerifiedExternalIdentity{Subject: "subject", Email: "owner@example.test", Name: "Owner", EmailVerified: true}
+	policy := contracts.ExternalProviderPolicy{ProviderID: "idp", AllowedDomains: []string{"example.test"}}
+	identity := contracts.VerifiedExternalIdentity{Subject: "subject", Email: "owner@example.test", Name: "Owner", EmailVerified: true}
 	run := time.Now().UnixNano() % 1000000000
 	for _, slug := range []string{fmt.Sprintf("ext-one-%d", run), fmt.Sprintf("ext-two-%d", run)} {
-		tenant := featuretest.ID(browser.JSON("POST", "/api/admin/tenants", map[string]any{"name": slug, "slug": slug}, 201)["tenant"])
+		host := slug + ".example.test"
+		tenant := featuretest.ID(browser.JSON("POST", "/api/admin/tenants", map[string]any{"name": slug, "slug": slug, "host": host}, 201)["tenant"])
 		if e := app.MakeArtisan().Call(fmt.Sprintf("tenant:migrate --tenant=%d", tenant)); e != nil {
 			t.Fatal(e)
 		}
-		ctx, release, e := ops.EnterTenant(t.Context(), tenant)
+		// The owner is invited through security.Accounts and chooses the
+		// password in Defender's own accept flow (ADR-23 R43, R59.4).
+		accounttest.Owner(t, app, scope.TenantID(tenant), host, identity.Email, password)
+		ctx, release, e := ops.Enter(t.Context(), scope.TenantID(tenant))
 		if e != nil {
 			t.Fatal(e)
 		}
-		owner, _, e := owners.ProvisionOwner(ctx, core.TenantOwnerInput{Name: "Owner", Email: identity.Email, Password: password})
-		if e != nil {
-			t.Fatal(e)
+		ownerAccount, known, e := accounts.ByEmail(ctx, identity.Email)
+		if e != nil || !known || !ownerAccount.Active {
+			t.Fatal("owner account", ownerAccount, known, e)
 		}
-		installer, _ := facades.Resolve[core.TenantPermissionInstaller](core.TenantPermissionsBinding)
-		if _, e := installer.Install(ctx, []coresecurity.Permission{{Name: "sso.providers.manage", Label: "Manage SSO"}}, true); e != nil {
+		owner := uint(ownerAccount.ID)
+		if _, e := catalogue.Sync(ctx, "sso", []coresecurity.Permission{{Name: "sso.providers.manage", Label: "Manage SSO"}}); e != nil {
 			t.Fatal(e)
 		}
 		users, roles, _, checker, e := repositories.NewMemberRepositories(ctx)
@@ -117,7 +132,7 @@ func Run(t *testing.T, dsn string) {
 		login := usecases.NewLogin(users, passwords, sess)
 		login.Policy = repo
 		service := &usecases.External{Store: repo, Users: users, RolesStore: roles, Checker: checker, Session: sess, Login: login, Hold: func(_ context.Context, id uint) error { held = id; return nil }}
-		for _, bad := range []core.VerifiedExternalIdentity{{Subject: "bad", Email: identity.Email}, {Subject: "bad", Email: "owner@other.test", EmailVerified: true}} {
+		for _, bad := range []contracts.VerifiedExternalIdentity{{Subject: "bad", Email: identity.Email}, {Subject: "bad", Email: "owner@other.test", EmailVerified: true}} {
 			if _, e := service.SignIn(ctx, bad, policy); e == nil {
 				t.Fatal("unverified/domain linked")
 			}
@@ -140,7 +155,7 @@ func Run(t *testing.T, dsn string) {
 		// subject of that provider with the same (verified) email is refused.
 		recycled := identity
 		recycled.Subject = "recycled"
-		if _, e := service.SignIn(ctx, recycled, policy); !errors.Is(e, core.ErrExternalIdentity) {
+		if _, e := service.SignIn(ctx, recycled, policy); !errors.Is(e, contracts.ErrExternalIdentity) {
 			t.Fatal("second subject linked by email", e)
 		}
 		jit := policy
@@ -150,7 +165,7 @@ func Run(t *testing.T, dsn string) {
 			t.Fatal(e)
 		}
 		jit.DefaultRoleID = basic.ID
-		newIdentity := core.VerifiedExternalIdentity{Subject: "new", Email: "new@example.test", Name: "New member", EmailVerified: true}
+		newIdentity := contracts.VerifiedExternalIdentity{Subject: "new", Email: "new@example.test", Name: "New member", EmailVerified: true}
 		created, e := service.SignIn(ctx, newIdentity, jit)
 		if e != nil || !created.Created {
 			t.Fatal(created, e)
@@ -169,7 +184,7 @@ func Run(t *testing.T, dsn string) {
 			{"whitespace", " \r\n\t ", "jit-whitespace@example.test"},
 			{"ordinary", "Élodie O'Connor", "Élodie O'Connor"},
 		} {
-			claim := core.VerifiedExternalIdentity{
+			claim := contracts.VerifiedExternalIdentity{
 				Subject: "jit-" + tc.key, Email: "jit-" + tc.key + "@example.test",
 				Name: tc.name, EmailVerified: true,
 			}
@@ -203,7 +218,7 @@ func Run(t *testing.T, dsn string) {
 		if e := users.CreateWithAccess(ctx, empty, contracts.UserAccess{RoleIDs: []uint{roleRows[0].ID}}); e != nil {
 			t.Fatal(e)
 		}
-		emptyPolicy := core.SSOPolicy{Required: true, BreakGlassUserID: empty.ID}
+		emptyPolicy := contracts.SSOPolicy{Required: true, BreakGlassUserID: empty.ID}
 		if e := service.ConfigurePolicy(ctx, emptyPolicy, 1); e == nil {
 			t.Fatal("unset credential configured")
 		}
@@ -212,7 +227,7 @@ func Run(t *testing.T, dsn string) {
 		}
 		adminJIT := jit
 		adminJIT.DefaultRoleID = roleRows[0].ID
-		adminIdentity := core.VerifiedExternalIdentity{Subject: "jit-admin", Email: "jit-admin@example.test", EmailVerified: true}
+		adminIdentity := contracts.VerifiedExternalIdentity{Subject: "jit-admin", Email: "jit-admin@example.test", EmailVerified: true}
 		adminCreated, e := service.SignIn(ctx, adminIdentity, adminJIT)
 		if e != nil {
 			t.Fatal(e)
@@ -227,7 +242,7 @@ func Run(t *testing.T, dsn string) {
 				t.Fatal("passwordless JIT offered for recovery")
 			}
 		}
-		candidate := core.SSOPolicy{Required: true, BreakGlassUserID: adminCreated.UserID}
+		candidate := contracts.SSOPolicy{Required: true, BreakGlassUserID: adminCreated.UserID}
 		if e := service.ConfigurePolicy(ctx, candidate, 1); e == nil {
 			t.Fatal("passwordless recovery configured")
 		}
@@ -261,7 +276,7 @@ func Run(t *testing.T, dsn string) {
 		if e := service.ConfigurePolicy(ctx, candidate, 1); e != nil {
 			t.Fatal(e)
 		}
-		if e := service.ConfigurePolicy(ctx, core.SSOPolicy{}, 0); e != nil {
+		if e := service.ConfigurePolicy(ctx, contracts.SSOPolicy{}, 0); e != nil {
 			t.Fatal(e)
 		}
 		// The bootstrap uses this existing DB-backed purpose, with one winner even
@@ -362,12 +377,12 @@ func Run(t *testing.T, dsn string) {
 			t.Fatal("duplicate JIT", rows, e)
 		}
 		// MFA never creates the final session until the existing second step succeeds.
-		db, e := facades.TenantDB(ctx)
+		db, e := coredatabase.Scoped(ctx)
 		if e != nil {
 			t.Fatal(e)
 		}
 		now := time.Now().UTC()
-		if _, e = db.Model(&entities.MemberUser{}).Where("id = ?", owner).Update("mfa_enabled_at", now); e != nil {
+		if _, e = db.Query().Model(&entities.MemberUser{}).Where("id = ?", owner).Update("mfa_enabled_at", now); e != nil {
 			t.Fatal(e)
 		}
 		before := sess.logins
@@ -375,17 +390,17 @@ func Run(t *testing.T, dsn string) {
 		if e != nil || !result.PendingMFA || held != owner || sess.logins != before {
 			t.Fatal("MFA bypass", result, e)
 		}
-		if _, e = db.Model(&entities.MemberUser{}).Where("id = ?", owner).Update("mfa_enabled_at", nil); e != nil {
+		if _, e = db.Query().Model(&entities.MemberUser{}).Where("id = ?", owner).Update("mfa_enabled_at", nil); e != nil {
 			t.Fatal(e)
 		}
 		sess.id = owner
-		if e = service.ConfigurePolicy(ctx, core.SSOPolicy{Required: true, BreakGlassUserID: owner}, 0); e == nil {
+		if e = service.ConfigurePolicy(ctx, contracts.SSOPolicy{Required: true, BreakGlassUserID: owner}, 0); e == nil {
 			t.Fatal("enabled without provider")
 		}
-		if e = service.ConfigurePolicy(ctx, core.SSOPolicy{Required: true, BreakGlassUserID: owner}, 1); e != nil {
+		if e = service.ConfigurePolicy(ctx, contracts.SSOPolicy{Required: true, BreakGlassUserID: owner}, 1); e != nil {
 			t.Fatal(e)
 		}
-		if e = service.CheckProviderDisable(ctx, 0); !errors.Is(e, core.ErrSSORequired) {
+		if e = service.CheckProviderDisable(ctx, 0); !errors.Is(e, contracts.ErrSSORequired) {
 			t.Fatal(e)
 		}
 		if e = users.SetStatus(ctx, []uint{owner}, domain.StatusInactive, owner); e == nil {
@@ -408,7 +423,7 @@ func Run(t *testing.T, dsn string) {
 		if e != nil {
 			t.Fatal(e)
 		}
-		if e = users.UpdatePassword(ctx, member.ID, hash, owner, false); e != nil {
+		if e = users.UpdatePassword(ctx, member.ID, hash, owner); e != nil {
 			t.Fatal(e)
 		}
 		if _, e = login.Execute(ctx, usecases.LoginInput{Email: member.Email, Password: password}); !errors.Is(e, usecases.ErrInvalidCredentials) {
@@ -417,11 +432,13 @@ func Run(t *testing.T, dsn string) {
 		if _, e = login.Execute(ctx, usecases.LoginInput{Email: identity.Email, Password: password}); e != nil {
 			t.Fatal("break glass blocked", e)
 		}
-		sess.id = core.SupportIdentityBase + 1
-		if e = service.Unlink(ctx, "idp", "subject"); e == nil {
+		// A support session acts as a Support actor (ADR-23 R59.7.2); the
+		// held session still names the owner, so only the kind refuses.
+		support := scope.WithActor(ctx, scope.Actor{Kind: scope.Support, ID: scope.ActorID(operator)})
+		if e = service.Unlink(support, "idp", "subject"); e == nil {
 			t.Fatal("support mutation")
 		}
-		if _, e = service.SignIn(ctx, identity, policy); e == nil {
+		if _, e = service.SignIn(support, identity, policy); e == nil {
 			t.Fatal("support SSO")
 		}
 		sess.id = member.ID
@@ -431,13 +448,13 @@ func Run(t *testing.T, dsn string) {
 		if links, e := service.Links(ctx, 0); e != nil || len(links) != 1 {
 			t.Fatal("self links", links, e)
 		}
-		if e := service.ConfigurePolicy(ctx, core.SSOPolicy{}, 0); e == nil {
+		if e := service.ConfigurePolicy(ctx, contracts.SSOPolicy{}, 0); e == nil {
 			t.Fatal("ordinary account changed SSO policy")
 		}
 		if e = service.Unlink(ctx, "idp", "subject"); e == nil {
 			t.Fatal("unlinked another user")
 		}
-		if e = service.Unlink(ctx, "idp", "new"); !errors.Is(e, core.ErrSSORequired) {
+		if e = service.Unlink(ctx, "idp", "new"); !errors.Is(e, contracts.ErrSSORequired) {
 			t.Fatal("last link removed", e)
 		}
 		if e = users.SetStatus(ctx, []uint{member.ID}, domain.StatusInactive, owner); e != nil {
@@ -447,7 +464,7 @@ func Run(t *testing.T, dsn string) {
 			t.Fatal("inactive linked account signed in")
 		}
 		sess.id = owner
-		if e = service.ConfigurePolicy(ctx, core.SSOPolicy{}, 0); e != nil {
+		if e = service.ConfigurePolicy(ctx, contracts.SSOPolicy{}, 0); e != nil {
 			t.Fatal(e)
 		}
 		sess.id = member.ID
@@ -462,7 +479,7 @@ func Run(t *testing.T, dsn string) {
 	}
 	platform := identity
 	platform.Email = "platform@example.test"
-	if _, e := repo.Resolve(t.Context(), platform, core.ExternalProviderPolicy{ProviderID: "idp", CreateAccounts: true, DefaultRoleID: 1}, true); e == nil {
+	if _, e := repo.Resolve(t.Context(), platform, contracts.ExternalProviderPolicy{ProviderID: "idp", CreateAccounts: true, DefaultRoleID: 1}, true); e == nil {
 		t.Fatal("platform JIT")
 	}
 	linked, e := repo.Resolve(t.Context(), platform, policy, true)
@@ -471,7 +488,7 @@ func Run(t *testing.T, dsn string) {
 	}
 	recycledPlatform := platform
 	recycledPlatform.Subject = "recycled"
-	if _, e := repo.Resolve(t.Context(), recycledPlatform, policy, true); !errors.Is(e, core.ErrExternalIdentity) {
+	if _, e := repo.Resolve(t.Context(), recycledPlatform, policy, true); !errors.Is(e, contracts.ErrExternalIdentity) {
 		t.Fatal("platform second subject linked by email", e)
 	}
 	browser.JSON("GET", "/api/account/external-identities", nil, 200)

@@ -1,4 +1,5 @@
-import { test, expect, visit, fetchIn, expectNoOverflow, LANDLORD, LANDLORD_URL, OWNER, TENANT_URL } from '@tests/e2e/fixtures'
+import { test, expect, visit, fetchIn, expectNoOverflow, LANDLORD_URL, OWNER, TENANT_URL } from '@tests/e2e/fixtures'
+import { landlordAccount } from './realms'
 
 // Sign-in itself runs through the real form once per project and realm in
 // the `sessions` fixture (with the same console/CSP/overflow guards); these
@@ -18,7 +19,8 @@ test('tenant owner reaches the dashboard and the launcher lists module apps', as
 
 test('landlord operator reaches the platform dashboard and launcher', async ({ landlord }) => {
   await visit(landlord, '/dashboard', /^Home/)
-  await expect(landlord.locator('.ui-ws-user > summary', { hasText: LANDLORD.name })).toBeVisible()
+  // Defender alone: the landlord host reaches the one tenant, whose owner signed in (ADR-23 R63.1).
+  await expect(landlord.locator('.ui-ws-user > summary', { hasText: landlordAccount().name })).toBeVisible()
   const main = await visit(landlord, '/apps', /^All apps/)
   await expect(main.getByRole('link').first()).toBeVisible()
 })

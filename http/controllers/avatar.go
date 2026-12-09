@@ -8,6 +8,7 @@ import (
 	contractshttp "github.com/goravel/framework/contracts/http"
 	corecontracts "github.com/gorazana/core/contracts"
 	corehttp "github.com/gorazana/core/http"
+	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/defender/contracts"
 	"github.com/gorazana/defender/domain"
 	"github.com/gorazana/defender/http/props"
@@ -15,11 +16,11 @@ import (
 )
 
 func (c *Controller) avatarOwner(ctx contractshttp.Context) (uint, contractshttp.Response) {
-	userID, err := corehttp.UserID(ctx)
+	userID, err := signedIn(ctx)
 	if err != nil {
 		return 0, corehttp.UnauthorizedResponse(ctx, corehttp.ResponseOptions{Redirect: "/login", Namespace: "account"})
 	}
-	if corecontracts.IsSupportIdentity(userID) || corecontracts.IsAPIIdentity(userID) {
+	if kind := scope.From(ctx).Actor.Kind; kind == scope.Support || kind == scope.Service {
 		return 0, corehttp.ForbiddenResponse(ctx)
 	}
 	return userID, nil

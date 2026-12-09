@@ -15,7 +15,6 @@ func registerAPIRules(r extension.Registrar) {
 		pipeline.RouteRule{Public: true, Method: "POST", Path: "/api/login"},
 		pipeline.RouteRule{Public: true, Method: "POST", Path: "/api/login/two-factor"},
 		pipeline.RouteRule{Public: true, Method: "POST", Path: "/api/logout"},
-		pipeline.RouteRule{Method: "POST", Path: "/api/password/change"},
 		pipeline.RouteRule{Method: "GET", Path: "/api/me"},
 		pipeline.RouteRule{Method: "GET", Path: "/api/account/external-identities"},
 		pipeline.RouteRule{Method: "DELETE", Path: "/api/account/external-identities"},
@@ -57,9 +56,6 @@ func apiDocumentation() []apiDocument {
 		{method: "POST", path: "/api/login", operationID: "access.login", summary: "Sign in or begin a two-factor challenge", request: requests.Login{}, response: props.APIAuthentication{}, responses: []apiResponse{{status: 202, description: "Second factor required", response: props.APITwoFactorRequired{}}}, errors: []apiError{unauthorized, csrf, invalid, throttled, internal, unavailable}},
 		{method: "POST", path: "/api/login/two-factor", operationID: "access.login.two_factor", summary: "Complete a held sign-in with an authenticator or recovery code", request: requests.APITwoFactorCode{}, response: props.APIAuthentication{}, errors: []apiError{unauthorized, csrf, invalid, throttled, unavailable}},
 		{method: "POST", path: "/api/logout", operationID: "access.logout", summary: "End the current session", response: props.APIMessage{}, errors: []apiError{csrf, internal}},
-		// PWD-01: replaces a temporary password set by someone else; while it
-		// is held, other session requests answer 403 password_change_required.
-		{method: "POST", path: "/api/password/change", operationID: "access.password.change_required", summary: "Replace a temporary password with one the signed-in person chooses", request: requests.APINewPassword{}, response: props.APIMessage{}, errors: []apiError{unauthorized, csrf, invalid, throttled, internal, unavailable}},
 		{method: "GET", path: "/api/me", operationID: "access.me", summary: "Read the current signed-in human account", response: props.APICurrentUser{}, errors: []apiError{unauthorized, internal}},
 		// Single sign-on links require a session; their route rules deny bearer credentials.
 		{method: "GET", path: "/api/account/external-identities", operationID: "access.external_identities.list", summary: "List the current account's single sign-on links", response: props.APIExternalLinks{}, errors: []apiError{unauthorized, {status: 403, description: "Not available to this principal"}, internal}},

@@ -4,12 +4,10 @@ import React, { useMemo, useState } from 'react'
 import { Link, router } from '@inertiajs/react'
 import {
   Drawer,
-  HelpTip,
   Glyph,
   Field,
   Select,
   Button,
-  Checkbox,
   useConfirm,
 } from '@core/components'
 import { usePageForm } from '@core/lib'
@@ -32,9 +30,6 @@ export function UserDrawer({ drawer, closeUrl }: UserDrawerProps) {
   const isCreate = drawer.kind === 'create'
   const formProps = drawer.form
   const viewProps = drawer.view
-
-  // Password reset (edit mode): no fields, a generated temporary password.
-  const [resetting, setResetting] = useState(false)
 
   // Main user form state
   const initialRoleIds = useMemo(() => {
@@ -62,7 +57,6 @@ export function UserDrawer({ drawer, closeUrl }: UserDrawerProps) {
   const userForm = usePageForm({
     name: formProps?.name || '',
     email: formProps?.email || '',
-    invite: '',
     status: formProps?.status || 'active',
     roles: initialRoleIds,
     permissions: initialPermissionIds,
@@ -110,24 +104,15 @@ export function UserDrawer({ drawer, closeUrl }: UserDrawerProps) {
     userForm.submit('post', formProps.action)
   }
 
-  // PWD-01: the server generates a temporary password, shown once on the
-  // users page; the person is signed out everywhere, so confirm first.
-  const handleResetPassword = async (e: React.FormEvent) => {
-    e.preventDefault()
-    if (!formProps?.passwordAction || resetting) return
-    const ok = await confirm({
-      title: t('access.reset_password'),
-      message: t('access.confirm_reset_password', { name: formProps.name }),
-      confirmLabel: t('access.reset_password'),
-      intent: 'warning',
-    })
-    if (!ok) return
-    setResetting(true)
-    router.post(
-      formProps.passwordAction,
-      { return: formProps.returnUrl || closeUrl },
-      { preserveScroll: true, onFinish: () => setResetting(false) },
-    )
+  // ADR-23 R62: one-time links, shown once on the users page. Nobody
+  // chooses or sees another person's password.
+  const postLink = async (action: string | undefined, confirmation?: { title: string; message: string; label: string; intent: string }) => {
+    if (!action) return
+    if (confirmation) {
+      const ok = await confirm({ title: confirmation.title, message: confirmation.message, confirmLabel: confirmation.label, intent: confirmation.intent })
+      if (!ok) return
+    }
+    router.post(action, { return: closeUrl })
   }
 
   const handleDeleteUser = async () => {
@@ -250,15 +235,40 @@ export function UserDrawer({ drawer, closeUrl }: UserDrawerProps) {
                 </Button>
               )}
               {viewProps.inviteAction && (
+                <Button type="button" emphasis="ghost" onClick={() => postLink(viewProps.inviteAction)}>
+                  <Glyph name="email" />
+                  {t('access.new_link')}
+                </Button>
+              )}
+              {viewProps.withdrawAction && (
                 <Button
                   type="button"
-
                   emphasis="ghost"
-                  onClick={() => router.post(viewProps.inviteAction!, { return: closeUrl })}
+                  onClick={() => postLink(viewProps.withdrawAction, { title: t('access.withdraw_invitation'), message: t('access.confirm_withdraw_invitation', { name: viewProps.name }), label: t('access.withdraw_invitation'), intent: 'danger' })}
                 >
-                  <Glyph name="email" />
-                  {t('access.resend_invitation')}
+                  <Glyph name="ban" />
+                  {t('access.withdraw_invitation')}
                 </Button>
+              )}
+              {viewProps.resetLinkAction && (
+                <Button
+                  type="button"
+                  emphasis="ghost"
+                  onClick={() => postLink(viewProps.resetLinkAction, { title: t('access.send_reset_link'), message: t('access.confirm_send_reset_link', { name: viewProps.name }), label: t('access.send_reset_link'), intent: 'warning' })}
+                >
+                  <Glyph name="key" />
+                  {t('access.send_reset_link')}
+                </Button>
+              )}
+              {viewProps.cancelResetAction && (
+                <>
+                  <Button type="button" emphasis="ghost" onClick={() => postLink(viewProps.cancelResetAction)}>
+                    {t('access.cancel_reset_link')}
+                  </Button>
+                  <span className="ui-help">
+                    {t('access.reset_link_pending')} · {t(viewProps.resetMailed ? 'access.link_emailed' : 'access.link_not_emailed')}
+                  </span>
+                </>
               )}
               {viewProps.canChangeStatus && (
                 <Button
@@ -334,24 +344,13 @@ export function UserDrawer({ drawer, closeUrl }: UserDrawerProps) {
                 help={t('access.their_tenant_email_address_they_use')} error={userForm.errors.email}
                 onChange={e=>userForm.setData('email',e.target.value)}/>
 
-              {isCreate && formProps.canInvite && (
-                <Checkbox
-                  name="invite"
-                  value="1"
-                  label={t('access.invite_by_email')}
-                  hint={t('access.they_choose_their_own_password')}
-                  checked={userForm.data.invite === '1'}
-                  onChange={(e) => userForm.setData('invite', e.target.checked ? '1' : '')}
-                />
-              )}
-
-              {isCreate && userForm.data.invite !== '1' && (
+              {isCreate && (
                 <p className="ui-help">
-                  {t('access.a_temporary_password_is_generated')}
+                  {t(formProps.mailReady ? 'access.new_user_link_mailed' : 'access.new_user_link_shown')}
                 </p>
               )}
 
-              {formProps.isSelf ? (
+              {isCreate ? null : formProps.isSelf ? (
                 <p className="ui-help">
                   {t('access.this_is_your_account_ask_another')}
                 </p>
@@ -402,38 +401,6 @@ export function UserDrawer({ drawer, closeUrl }: UserDrawerProps) {
               />
             </DrawerSection>
           </form>
-
-          {formProps.passwordAction && (
-            <DrawerSection
-              id="password"
-              tabIndex={-1}
-              aria-labelledby="password-title"
-            >
-              <DrawerSectionHeader glyph="key" titleId="password-title" title={t('access.password')}
-                description={t('access.reset_password_help')} help={<HelpTip title={t('access.password')} body={t('access.tip_temporary_password')} />}/>
-              <form
-                className="ui-form"
-                method="post"
-                action={formProps.passwordAction}
-                onSubmit={handleResetPassword}
-                aria-busy={resetting}
-              >
-                <input
-                  type="hidden"
-                  name="return"
-                  value={formProps.returnUrl}
-                />
-                <Button
-                  label={t('access.reset_password')}
-                  type="submit"
-                  glyph="key"
-                  isBusy={resetting}
-                  busy={t('access.resetting')}
-                  disabled={resetting}
-                />
-              </form>
-            </DrawerSection>
-          )}
 
           <DrawerActions>
             <Link

@@ -9,7 +9,7 @@ import (
 	"github.com/gorazana/core/http/featuretest"
 	"github.com/gorazana/core/kernel/errs"
 	"github.com/gorazana/core/module"
-	"github.com/gorazana/defender/database/entities"
+	"github.com/gorazana/defender/testing/accounttest"
 )
 
 func TestAccessRouteURLsAndCrossOwnerProps(t *testing.T) {
@@ -59,7 +59,6 @@ func TestAccessRouteURLsAndCrossOwnerProps(t *testing.T) {
 		{"auth.login", "access.login.show", "get", "/login"},
 		{"auth.logout", "access.logout.store", "post", "/logout"},
 		{"auth.account", "access.account.show", "get", "/account"},
-		{"auth.password_change", "access.password_change.show", "get", "/password/change"},
 		{"auth.password_update", "access.account_password.update", "post", "/account/password"},
 	} {
 		row, ok := urls[test.role].(map[string]any)
@@ -67,7 +66,7 @@ func TestAccessRouteURLsAndCrossOwnerProps(t *testing.T) {
 			t.Fatalf("client route %s = %#v", test.role, urls[test.role])
 		}
 	}
-	client.Login("route-owner@example.test", "Synthetic-route-password-418!")
+	client = accounttest.SignIn(t, app, "localhost", "route-owner@example.test", "Synthetic-route-password-418!")
 	account := client.Page(urlFor("access.account.show", nil))
 	if account.Props["can_view_dashboard"] != true || account.Props["dashboard_url"] != urlFor("core.workspace.home", nil) {
 		t.Fatalf("account workspace link = %v, authorized = %v", account.Props["dashboard_url"], account.Props["can_view_dashboard"])
@@ -76,16 +75,15 @@ func TestAccessRouteURLsAndCrossOwnerProps(t *testing.T) {
 	if account.Props["avatar_url"] != nil || actor["avatarUrl"] != nil {
 		t.Fatal("empty avatar version produced a URL", account.Props["avatar_url"], actor["avatarUrl"])
 	}
-	var user entities.User
-	if err := app.MakeOrm().Query().Where("email = ?", "route-owner@example.test").FirstOrFail(&user); err != nil {
-		t.Fatal(err)
+	accounts := accessfixture.AccountRealm(t, app)
+	user := accounts.Account(t, "route-owner@example.test")
+	if accounts.Served {
+		accounts.Exec(t, "UPDATE %s SET avatar_version = ? WHERE id = ?", []string{"users"}, "synthetic-version", user.ID)
+	} else {
+		accounts.Exec(t, "UPDATE %s SET avatar_version = ? WHERE tenant_id = ? AND id = ?", []string{"users"}, "synthetic-version", accounts.Tenant, user.ID)
 	}
-	result, err := app.MakeOrm().Query().Table("users").Where("id = ?", user.ID).Update("avatar_version", "synthetic-version")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if result.RowsAffected != 1 {
-		t.Fatalf("avatar fixture updated %d accounts", result.RowsAffected)
+	if n := accounts.Count(t, "users", "avatar_version = ?", "synthetic-version"); n != 1 {
+		t.Fatalf("avatar fixture updated %d accounts", n)
 	}
 	account = client.Page(urlFor("access.account.show", nil))
 	actor = account.Props["shell"].(map[string]any)["actor"].(map[string]any)

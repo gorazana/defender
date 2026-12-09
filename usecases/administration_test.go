@@ -1,11 +1,11 @@
 package usecases_test
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"sort"
 	"testing"
+	"time"
 
 	coredomain "github.com/gorazana/core/domain"
 	"github.com/gorazana/defender/contracts"
@@ -102,15 +102,9 @@ func (d *directory) UpdateWithAccess(_ context.Context, user *domain.User, acces
 	d.userRoles[user.ID], d.userPerms[user.ID] = access.RoleIDs, access.PermissionIDs
 	return nil
 }
-func (d *directory) UpdatePassword(_ context.Context, id uint, hash string, _ uint, required bool) error {
-	d.users[id].PasswordHash, d.users[id].PasswordChangeRequired = hash, required
+func (d *directory) UpdatePassword(_ context.Context, id uint, hash string, _ uint) error {
+	d.users[id].PasswordHash = hash
 	return nil
-}
-func (d *directory) PasswordChangeRequired(_ context.Context, id uint) (bool, error) {
-	if u, ok := d.users[id]; ok {
-		return u.PasswordChangeRequired, nil
-	}
-	return false, contracts.ErrUserNotFound
 }
 func (d *directory) Delete(_ context.Context, id uint) error {
 	d.deleted = append(d.deleted, id)
@@ -235,29 +229,26 @@ func fixture() (*directory, *usecases.ManageUsers, *usecases.ManageRoles) {
 func TestCreateUserGrantsOnlyHeldAccess(t *testing.T) {
 	d, users, _ := fixture()
 	ctx := context.Background()
-	if _, _, err := users.Create(ctx, 1, usecases.UserInput{Name: "New", Email: "new@example.test", RoleIDs: []uint{11}}); !errors.Is(err, usecases.ErrPrivilegeEscalation) {
+	if _, err := users.Create(ctx, 1, usecases.UserInput{Name: "New", Email: "new@example.test", RoleIDs: []uint{11}}); !errors.Is(err, usecases.ErrPrivilegeEscalation) {
 		t.Fatalf("assigning a role with unheld permissions: %v", err)
 	}
-	if _, _, err := users.Create(ctx, 1, usecases.UserInput{Name: "New", Email: "new@example.test", PermissionIDs: []uint{5}}); !errors.Is(err, usecases.ErrPrivilegeEscalation) {
+	if _, err := users.Create(ctx, 1, usecases.UserInput{Name: "New", Email: "new@example.test", PermissionIDs: []uint{5}}); !errors.Is(err, usecases.ErrPrivilegeEscalation) {
 		t.Fatalf("granting an unheld permission directly: %v", err)
 	}
-	if _, _, err := users.Create(ctx, 1, usecases.UserInput{Name: "New", Email: "new@example.test", RoleIDs: []uint{999}}); !errors.Is(err, usecases.ErrInvalidAccess) {
+	if _, err := users.Create(ctx, 1, usecases.UserInput{Name: "New", Email: "new@example.test", RoleIDs: []uint{999}}); !errors.Is(err, usecases.ErrInvalidAccess) {
 		t.Fatalf("unknown role: %v", err)
 	}
-	if _, _, err := users.Create(ctx, 1, usecases.UserInput{Name: "Dup", Email: " VIEWER@example.test "}); !errors.Is(err, usecases.ErrEmailAlreadyRegistered) {
+	if _, err := users.Create(ctx, 1, usecases.UserInput{Name: "Dup", Email: " VIEWER@example.test "}); !errors.Is(err, usecases.ErrEmailAlreadyRegistered) {
 		t.Fatalf("duplicate normalized email: %v", err)
 	}
-	created, temporary, err := users.Create(ctx, 1, usecases.UserInput{Name: "  New Editor ", Email: "New@Example.test", RoleIDs: []uint{12, 12}, PermissionIDs: []uint{2}})
+	created, err := users.Create(ctx, 1, usecases.UserInput{Name: "  New Editor ", Email: "New@Example.test", RoleIDs: []uint{12, 12}, PermissionIDs: []uint{2}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if created.Name != "New Editor" || created.Email != "new@example.test" || created.PasswordHash != "hash" || *created.CreatedBy != 1 {
+	// ADR-23 R62: every new account is invited, with the hash of a
+	// discarded secret; nobody chooses or sees its password.
+	if created.Name != "New Editor" || created.Email != "new@example.test" || created.PasswordHash != "hash" || *created.CreatedBy != 1 || created.Status != domain.StatusInvited {
 		t.Fatalf("created user = %#v", created)
-	}
-	// PWD-01: a generated temporary password, returned once; the owner must
-	// replace it.
-	if len(temporary) != domain.TemporaryPasswordLength || !domain.ValidPassword(temporary) || !created.PasswordChangeRequired {
-		t.Fatalf("temporary password %q, change required %v", temporary, created.PasswordChangeRequired)
 	}
 	if len(d.userRoles[created.ID]) != 1 || len(d.userPerms[created.ID]) != 1 {
 		t.Fatalf("duplicate assignments were stored: %v %v", d.userRoles[created.ID], d.userPerms[created.ID])
@@ -267,8 +258,9 @@ func TestCreateUserGrantsOnlyHeldAccess(t *testing.T) {
 func TestMorePrivilegedAccountsAreProtected(t *testing.T) {
 	d, users, _ := fixture()
 	ctx := context.Background()
-	if _, _, err := users.ResetPassword(ctx, 1, 2); !errors.Is(err, usecases.ErrProtectedAccess) || d.users[2].PasswordHash != "old" || d.users[2].PasswordChangeRequired {
-		t.Fatalf("reset a more privileged password: %v", err)
+	recovery, tokens := linkRecovery(d)
+	if _, _, err := users.ResetLink(ctx, usecases.LinkActor{Account: 1}, 2, recovery); !errors.Is(err, usecases.ErrProtectedAccess) || len(tokens.rows) != 0 {
+		t.Fatalf("reset link for a more privileged account: %v", err)
 	}
 	if _, err := users.Update(ctx, 1, 2, usecases.UserInput{Name: "x", Email: "bursar@example.test"}); !errors.Is(err, usecases.ErrProtectedAccess) {
 		t.Fatalf("edited a more privileged user: %v", err)
@@ -282,11 +274,11 @@ func TestMorePrivilegedAccountsAreProtected(t *testing.T) {
 	if err := users.Delete(ctx, 1, 1); !errors.Is(err, usecases.ErrSelfDelete) {
 		t.Fatalf("self delete: %v", err)
 	}
-	if _, _, err := users.ResetPassword(ctx, 1, 1); !errors.Is(err, usecases.ErrProtectedAccess) {
-		t.Fatalf("self reset: %v", err)
+	if _, _, err := users.ResetLink(ctx, usecases.LinkActor{Account: 1}, 1, recovery); !errors.Is(err, usecases.ErrSelfLink) {
+		t.Fatalf("self reset link: %v", err)
 	}
-	if _, temporary, err := users.ResetPassword(ctx, 1, 3); err != nil || d.users[3].PasswordHash != "hash" || !d.users[3].PasswordChangeRequired || !domain.ValidPassword(temporary) {
-		t.Fatalf("password reset for a manageable user: %v", err)
+	if _, link, err := users.ResetLink(ctx, usecases.LinkActor{Account: 1}, 3, recovery); err != nil || d.users[3].PasswordHash != "old" || link.URL == "" || link.Purpose != contracts.TokenReset {
+		t.Fatalf("reset link for a manageable user: %+v, %v", link, err)
 	}
 	updated, err := users.Update(ctx, 1, 3, usecases.UserInput{Name: "Viewer", Email: "viewer@example.test", RoleIDs: []uint{10}})
 	if err != nil || len(updated.Roles) != 1 || updated.Roles[0].ID != 10 || *updated.UpdatedBy != 1 {
@@ -432,56 +424,134 @@ func TestUpdateCannotDeactivateYourself(t *testing.T) {
 	if _, err := users.Update(ctx, 1, 3, usecases.UserInput{Name: "Viewer", Email: "viewer@example.test", Status: domain.StatusInactive, RoleIDs: []uint{12}}); err != nil || d.users[3].Status != domain.StatusInactive {
 		t.Fatalf("deactivate through edit: %v %q", err, d.users[3].Status)
 	}
-	created, _, err := users.Create(ctx, 1, usecases.UserInput{Name: "New", Email: "fresh@example.test"})
-	if err != nil || created.Status != domain.StatusActive {
-		t.Fatalf("new accounts start active: %v %#v", err, created)
+	created, err := users.Create(ctx, 1, usecases.UserInput{Name: "New", Email: "fresh@example.test", Status: domain.StatusActive})
+	if err != nil || created.Status != domain.StatusInvited {
+		t.Fatalf("new accounts start invited: %v %#v", err, created)
 	}
 }
 
-func TestInvitedUsersGetNoTemporaryPassword(t *testing.T) {
+// memTokens is an in-memory contracts.AccountTokens with the store's issue
+// rules: a new token withdraws the person's earlier unused ones of its
+// purpose, and the issue limit counts the window's tokens.
+type memTokens struct{ rows []contracts.AccountToken }
+
+func (m *memTokens) Issue(_ context.Context, token contracts.AccountToken, since time.Time, limit int) (bool, error) {
+	n := 0
+	for _, row := range m.rows {
+		if row.UserID == token.UserID && row.Purpose == token.Purpose && !row.CreatedAt.Before(since) {
+			n++
+		}
+	}
+	if limit > 0 && n >= limit {
+		return false, nil
+	}
+	for i := range m.rows {
+		if m.rows[i].UserID == token.UserID && m.rows[i].Purpose == token.Purpose {
+			m.rows[i].ExpiresAt = time.Time{}
+		}
+	}
+	m.rows = append(m.rows, token)
+	return true, nil
+}
+func (m *memTokens) Find(_ context.Context, purpose, hash string, now time.Time) (contracts.AccountToken, error) {
+	for _, row := range m.rows {
+		if row.Purpose == purpose && row.Hash == hash && row.ExpiresAt.After(now) {
+			return row, nil
+		}
+	}
+	return contracts.AccountToken{}, contracts.ErrTokenInvalid
+}
+func (m *memTokens) Use(context.Context, string, time.Time) (bool, error) { return false, nil }
+func (m *memTokens) MarkEmailVerified(context.Context, uint, string, time.Time) (bool, error) {
+	return false, nil
+}
+func (m *memTokens) Redeem(context.Context, contracts.Redemption) (bool, error) { return false, nil }
+func (m *memTokens) Revoke(_ context.Context, user uint, purpose string, now time.Time) (int, error) {
+	n := 0
+	for i := range m.rows {
+		if m.rows[i].UserID == user && m.rows[i].Purpose == purpose && m.rows[i].ExpiresAt.After(now) {
+			m.rows[i].ExpiresAt = time.Time{}
+			n++
+		}
+	}
+	return n, nil
+}
+func (m *memTokens) Pending(_ context.Context, purpose string, now time.Time, _ int) ([]contracts.AccountToken, error) {
+	var out []contracts.AccountToken
+	for _, row := range m.rows {
+		if row.Purpose == purpose && row.ExpiresAt.After(now) {
+			out = append(out, row)
+		}
+	}
+	return out, nil
+}
+
+// fixedLinks resolves every link on one host; mail is not delivered.
+type fixedLinks struct{ mailing bool }
+
+func (fixedLinks) Base(_ context.Context, purpose string) (string, error) {
+	return "https://example.test/" + purpose + "/", nil
+}
+func (fixedLinks) Mail(context.Context, string, string) (string, string) { return "s", "t" }
+func (l fixedLinks) Ready(context.Context) bool                          { return l.mailing }
+
+// linkRecovery is the link use case on d with in-memory tokens.
+func linkRecovery(d *directory) (*usecases.Recovery, *memTokens) {
+	tokens := &memTokens{}
+	return &usecases.Recovery{Tokens: tokens, Links: fixedLinks{}}, tokens
+}
+
+// ADR-23 R62.4: a support session's authority is its session's grants, never
+// an account's; it never acts on an owner-standing account.
+func TestSupportLinksUseTheSessionGrants(t *testing.T) {
 	d, users, _ := fixture()
-	created, temporary, err := users.Create(context.Background(), 1, usecases.UserInput{Name: "Invitee", Email: "invitee@example.test", Invite: true})
-	if err != nil || temporary != "" || created.PasswordChangeRequired || d.users[created.ID].Status != domain.StatusInvited {
-		t.Fatalf("invite = %v %q %#v", err, temporary, created)
+	ctx := context.Background()
+	recovery, _ := linkRecovery(d)
+	holds := func(granted ...string) usecases.LinkActor {
+		return usecases.LinkActor{Holds: func(_ context.Context, permission string) (bool, error) {
+			for _, name := range granted {
+				if name == permission {
+					return true, nil
+				}
+			}
+			return false, nil
+		}}
+	}
+	if _, _, err := users.ResetLink(ctx, holds(), 3, recovery); !errors.Is(err, usecases.ErrProtectedAccess) {
+		t.Fatalf("support without the target's permissions: %v", err)
+	}
+	if _, link, err := users.ResetLink(ctx, holds("access.users.view"), 3, recovery); err != nil || link.URL == "" {
+		t.Fatalf("support covering the target: %+v, %v", link, err)
+	}
+	d.addRole(20, usecases.OwnerRoleName, 1)
+	d.userRoles[3] = []uint{20}
+	if _, _, err := users.ResetLink(ctx, holds("access.users.view"), 3, recovery); !errors.Is(err, usecases.ErrProtectedAccess) {
+		t.Fatalf("support on an owner-standing account: %v", err)
+	}
+	// An owner-standing target only by an owner.
+	d.userRoles[1] = []uint{10}
+	if _, _, err := users.ResetLink(ctx, usecases.LinkActor{Account: 1}, 3, recovery); !errors.Is(err, usecases.ErrProtectedAccess) {
+		t.Fatalf("non-owner on an owner-standing account: %v", err)
 	}
 }
 
-func TestCreateUsesInjectedRandomness(t *testing.T) {
-	_, users, _ := fixture()
-	users.Random = bytes.NewReader(bytes.Repeat([]byte{0, 1, 50, 30, 60, 100}, 64))
-	_, first, err := users.Create(context.Background(), 1, usecases.UserInput{Name: "One", Email: "one@example.test"})
+// ADR-23 R62.1: a reset link is for an active account only; an invitation
+// link for an invited one.
+func TestLinksFollowTheAccountState(t *testing.T) {
+	d, users, _ := fixture()
+	ctx := context.Background()
+	recovery, _ := linkRecovery(d)
+	invited, err := users.Create(ctx, 1, usecases.UserInput{Name: "Invitee", Email: "invitee@example.test"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, users2, _ := fixture()
-	users2.Random = bytes.NewReader(bytes.Repeat([]byte{0, 1, 50, 30, 60, 100}, 64))
-	_, second, err := users2.Create(context.Background(), 1, usecases.UserInput{Name: "One", Email: "one@example.test"})
-	if err != nil || first != second {
-		t.Fatalf("deterministic source gave %q and %q (%v)", first, second, err)
+	if _, _, err := users.ResetLink(ctx, usecases.LinkActor{Account: 1}, invited.ID, recovery); !errors.Is(err, usecases.ErrNotActive) {
+		t.Fatalf("reset link for an invited account: %v", err)
 	}
-}
-
-func TestChooseRequiredPasswordClearsTheFlag(t *testing.T) {
-	d, _, _ := fixture()
-	sessions := &sessionPort{}
-	hasher := &passwordHasher{}
-	change := usecases.NewChangePassword(d, hasher, sessions)
-	if err := change.ChooseRequired(context.Background(), 3, "Chosen-password-1"); !errors.Is(err, usecases.ErrPasswordChangeNotRequired) {
-		t.Fatalf("unflagged account changed through the forced form: %v", err)
+	if _, link, err := users.InvitationLink(ctx, usecases.LinkActor{Account: 1}, invited.ID, recovery); err != nil || link.Purpose != contracts.TokenInvite || link.Mailed {
+		t.Fatalf("invitation link: %+v, %v", link, err)
 	}
-	d.users[3].PasswordChangeRequired = true
-	hasher.valid = true
-	if err := change.ChooseRequired(context.Background(), 3, "Same-as-temporary"); !errors.Is(err, usecases.ErrPasswordUnchanged) {
-		t.Fatalf("temporary password kept: %v", err)
-	}
-	hasher.valid = false
-	if err := change.ChooseRequired(context.Background(), 3, "short"); !errors.Is(err, usecases.ErrInvalidCredentials) {
-		t.Fatalf("short password accepted: %v", err)
-	}
-	if err := change.ChooseRequired(context.Background(), 3, "Chosen-password-1"); err != nil || d.users[3].PasswordChangeRequired {
-		t.Fatalf("choose = %v, flag %v", err, d.users[3].PasswordChangeRequired)
-	}
-	if required, _ := change.Required(context.Background(), 3); required {
-		t.Fatal("flag still reported")
+	if _, _, err := users.InvitationLink(ctx, usecases.LinkActor{Account: 1}, 3, recovery); !errors.Is(err, usecases.ErrNotInvited) {
+		t.Fatalf("invitation link for an active account: %v", err)
 	}
 }

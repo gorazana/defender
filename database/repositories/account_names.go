@@ -49,7 +49,7 @@ func (r *MemberUsers) accountNames(ctx context.Context, ids []uint) ([]domain.Us
 	for start := 0; start < len(ids); start += namesBatch {
 		var rows []entities.MemberUser
 		chunk := ids[start:min(start+namesBatch, len(ids))]
-		if err := r.db.Model(&entities.MemberUser{}).Select(nameColumns...).WhereIn("id", anyIDs(chunk)).Find(&rows); err != nil {
+		if err := r.db.Query().Model(&entities.MemberUser{}).Select(nameColumns...).WhereIn("id", anyIDs(chunk)).Find(&rows); err != nil {
 			return nil, err
 		}
 		for _, row := range rows {
@@ -147,7 +147,7 @@ func (r *MemberUsers) accountsByEmail(ctx context.Context, emails []string) ([]d
 	for start := 0; start < len(emails); start += namesBatch {
 		var rows []entities.MemberUser
 		chunk := emails[start:min(start+namesBatch, len(emails))]
-		if err := r.db.Model(&entities.MemberUser{}).Select(nameColumns...).WhereIn("LOWER(email)", anyStrings(chunk)).Order("name ASC").Order("id ASC").Find(&rows); err != nil {
+		if err := r.db.Query().Model(&entities.MemberUser{}).Select(nameColumns...).WhereIn("LOWER(email)", anyStrings(chunk)).Order("name ASC").Order("id ASC").Find(&rows); err != nil {
 			return nil, err
 		}
 		for _, row := range rows {

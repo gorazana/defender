@@ -5,7 +5,6 @@ import (
 	"time"
 
 	coredatabase "github.com/gorazana/core/database"
-	"github.com/gorazana/core/facades"
 	"github.com/gorazana/defender/contracts"
 	"github.com/gorazana/defender/database/entities"
 )
@@ -16,8 +15,8 @@ type PersonAccounts struct{}
 
 var _ contracts.PersonAccounts = PersonAccounts{}
 
-func (PersonAccounts) db(ctx context.Context) (coredatabase.TenantDB, error) {
-	return facades.TenantDB(persistenceContext(ctx))
+func (PersonAccounts) db(ctx context.Context) (coredatabase.DB, error) {
+	return coredatabase.Scoped(persistenceContext(ctx))
 }
 
 func (p PersonAccounts) Find(ctx context.Context, personID string) (contracts.PersonAccount, bool, error) {
@@ -26,7 +25,7 @@ func (p PersonAccounts) Find(ctx context.Context, personID string) (contracts.Pe
 		return contracts.PersonAccount{}, false, err
 	}
 	var rows []entities.MemberPersonAccount
-	if err := t.Model(&entities.MemberPersonAccount{}).Where("person_id = ?", personID).Limit(1).Find(&rows); err != nil {
+	if err := t.Query().Model(&entities.MemberPersonAccount{}).Where("person_id = ?", personID).Limit(1).Find(&rows); err != nil {
 		return contracts.PersonAccount{}, false, err
 	}
 	if len(rows) == 0 {
@@ -41,7 +40,7 @@ func (p PersonAccounts) Save(ctx context.Context, record contracts.PersonAccount
 	if err != nil {
 		return err
 	}
-	return t.Create(&entities.MemberPersonAccount{TenantColumn: coredatabase.TenantColumn{TenantID: t.TenantID}, PersonID: record.PersonID, UserID: record.UserID,
+	return t.Create(&entities.MemberPersonAccount{Owned: coredatabase.Owned{TenantID: t.Tenant()}, PersonID: record.PersonID, UserID: record.UserID,
 		Email: record.Email, Name: record.Name, Locale: record.Locale, RoleKeys: record.RoleKeys, CreatedBy: record.CreatedBy, CreatedAt: time.Now().UTC()})
 }
 
@@ -50,6 +49,6 @@ func (p PersonAccounts) Delete(ctx context.Context, personID string) error {
 	if err != nil {
 		return err
 	}
-	_, err = t.Model(&entities.MemberPersonAccount{}).Where("person_id = ?", personID).Delete(&entities.MemberPersonAccount{})
+	_, err = t.Query().Model(&entities.MemberPersonAccount{}).Where("person_id = ?", personID).Delete(&entities.MemberPersonAccount{})
 	return err
 }

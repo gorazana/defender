@@ -325,7 +325,7 @@ describe('Users Page', () => {
           ],
           action: '/admin/users',
           returnUrl: '/admin/users',
-          canInvite: true,
+          mailReady: true,
         },
       },
     }
@@ -335,7 +335,7 @@ describe('Users Page', () => {
         <Users {...propsWithCreateDrawer} />
       </ConfirmProvider>,
     )
-    expect(screen.getByLabelText(/Invite by email/i)).toBeInTheDocument()
+    expect(screen.queryByLabelText(/Invite by email/i)).toBeNull()
 
     expect(
       screen.getByText('Create an account, then choose its roles and access.'),
@@ -344,7 +344,7 @@ describe('Users Page', () => {
     expect(screen.getByLabelText(/Email address/i)).toBeInTheDocument()
     expect(document.querySelector('input[type="password"]')).toBeNull()
     expect(
-      screen.getByText('A temporary password is generated and shown once.'),
+      screen.getByText('They receive a one-time invitation link by email and choose their own password. The link is also shown to you once.'),
     ).toBeInTheDocument()
     expect(
       screen.getByRole('button', { name: /Create user/i }),
@@ -424,40 +424,64 @@ describe('Users Page', () => {
     render(<ConfirmProvider><Users {...defaultProps} drawer={{ kind: 'edit', title: 'Edit Office Clerk', subtitle: '', closeUrl: '/admin/users', form: {
       creating: false, isSelf: false, name: 'Office Clerk', email: 'clerk@example.test', status: 'active',
       statusOptions: [{ value: 'active', label: 'Active', selected: true }], roleOptions: [], permissionGroups: [],
-      action: '/admin/users/2', returnUrl: '/admin/users', canInvite: false,
+      action: '/admin/users/2', returnUrl: '/admin/users', mailReady: false,
     } }} /></ConfirmProvider>)
     const status = screen.getByRole('combobox', { name: /^Status$/ })
     expect(status).toHaveValue('active')
     expect(document.querySelectorAll('label[for="status"]')).toHaveLength(1)
   })
 
-  it('resets another account password only after confirmation, with no password fields', async () => {
+  it('sends a reset link only after confirmation, with no password fields', async () => {
     vi.mocked(router.post).mockClear()
-    render(<ConfirmProvider><Users {...defaultProps} drawer={{ kind: 'edit', title: 'Edit Office Clerk', subtitle: '', closeUrl: '/admin/users', form: {
-      creating: false, isSelf: false, name: 'Office Clerk', email: 'clerk@example.test', status: 'active',
-      statusOptions: [{ value: 'active', label: 'Active', selected: true }], roleOptions: [], permissionGroups: [],
-      action: '/admin/users/2', passwordAction: '/admin/users/2/password', returnUrl: '/admin/users', canInvite: false,
+    render(<ConfirmProvider><Users {...defaultProps} drawer={{ kind: 'view', title: 'Office Clerk', subtitle: '', closeUrl: '/admin/users', view: {
+      id: 2, name: 'Office Clerk', email: 'clerk@example.test', status: 'active', active: true,
+      createdAt: '', updatedAt: '', createdAtIso: '', updatedAtIso: '', roles: [],
+      effective: [], directPermissions: [], directCount: 0, manageable: true, canEdit: false,
+      canChangeStatus: false, canDelete: false, editUrl: '', statusAction: '', deleteAction: '',
+      resetLinkAction: '/admin/users/2/reset-link',
     } }} /></ConfirmProvider>)
     expect(document.querySelector('input[type="password"]')).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Reset password' }))
-    const dialog = await screen.findByRole('dialog', { name: 'Reset password' })
-    expect(dialog).toHaveTextContent('Reset the password of Office Clerk? They will be signed out everywhere.')
+    fireEvent.click(screen.getByRole('button', { name: 'Send reset link' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Send reset link' })
+    expect(dialog).toHaveTextContent('Send Office Clerk a password reset link?')
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Reset password' })).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Send reset link' })).not.toBeInTheDocument())
     expect(router.post).not.toHaveBeenCalled()
-    fireEvent.click(screen.getByRole('button', { name: 'Reset password' }))
-    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Reset password' })).getByRole('button', { name: 'Reset password' }))
-    await waitFor(() => expect(router.post).toHaveBeenCalledWith('/admin/users/2/password', { return: '/admin/users' }, expect.any(Object)))
+    fireEvent.click(screen.getByRole('button', { name: 'Send reset link' }))
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Send reset link' })).getByRole('button', { name: 'Send reset link' }))
+    await waitFor(() => expect(router.post).toHaveBeenCalledWith('/admin/users/2/reset-link', { return: '/admin/users' }))
   })
 
-  it('shows a generated password once with its account and marks accounts that must change it', () => {
+  it('says whether a pending reset link was emailed', () => {
+    for (const [resetMailed, label] of [[true, /· Emailed/], [false, /· Not emailed/]] as const) {
+      const { unmount } = render(<ConfirmProvider><Users {...defaultProps} drawer={{ kind: 'view', title: 'Office Clerk', subtitle: '', closeUrl: '/admin/users', view: {
+        id: 2, name: 'Office Clerk', email: 'clerk@example.test', status: 'active', active: true,
+        createdAt: '', updatedAt: '', createdAtIso: '', updatedAtIso: '', roles: [],
+        effective: [], directPermissions: [], directCount: 0, manageable: true, canEdit: false,
+        canChangeStatus: false, canDelete: false, editUrl: '', statusAction: '', deleteAction: '',
+        resetLinkAction: '/admin/users/2/reset-link', cancelResetAction: '/admin/users/2/reset-link/cancel', resetMailed,
+      } }} /></ConfirmProvider>)
+      expect(screen.getByText(label)).toHaveTextContent('Reset link pending')
+      unmount()
+    }
+  })
+
+  it('shows an issued link once with its account and lists pending invitations without links', () => {
     render(<ConfirmProvider><Users {...defaultProps}
-      rows={[{ ...defaultProps.rows[0]!, isSelf: false, passwordChangeRequired: true }]}
-      oneTimeReveal={{ name: 'Office Clerk', email: 'clerk@example.test', value: 'Synthetic7Temp9x' }} /></ConfirmProvider>)
-    const reveal = screen.getByRole('region', { name: 'Temporary password — shown once' })
+      linkReveal={{ name: 'Office Clerk', email: 'clerk@example.test', purpose: 'invitation', url: 'http://localhost/invitation/Synthetic7Token9x', expiresAt: '2026-12-15T10:00:00Z', mailed: false }}
+      invitations={[
+        { id: 2, key: '2', name: 'Office Clerk', email: 'clerk@example.test', issuedAt: '2026-12-08T10:00:00Z', expiresAt: '2026-12-15T10:00:00Z', mailed: false, viewUrl: '/admin/users/2', newLinkAction: '/admin/users/2/invitation', withdrawAction: '/admin/users/2/invitation/withdraw' },
+        { id: 3, key: '3', name: 'Mailed Clerk', email: 'mailed@example.test', issuedAt: '2026-12-08T10:00:00Z', expiresAt: '2026-12-15T10:00:00Z', mailed: true, viewUrl: '/admin/users/3' },
+      ]} /></ConfirmProvider>)
+    const reveal = screen.getByRole('region', { name: 'Invitation link — shown once' })
     expect(within(reveal).getByText('Office Clerk · clerk@example.test')).toBeInTheDocument()
-    expect(within(reveal).getByText('Synthetic7Temp9x')).toHaveAttribute('data-one-time-secret')
-    expect(within(reveal).getByRole('button', { name: 'Copy temporary password' })).toBeInTheDocument()
-    expect(screen.getAllByText('Must change password').length).toBeGreaterThan(0)
+    expect(within(reveal).getByText('http://localhost/invitation/Synthetic7Token9x')).toHaveAttribute('data-one-time-secret')
+    const pending = screen.getByRole('region', { name: 'Pending invitations' })
+    expect(within(pending).getByRole('button', { name: 'New link' })).toBeInTheDocument()
+    // Each pending invitation says whether it was emailed (ADR-23 R64.3 §4).
+    expect(within(pending).getByText('Office Clerk').closest('tr')).toHaveTextContent('Not emailed')
+    expect(within(pending).getByText('Mailed Clerk').closest('tr')).toHaveTextContent(/· Emailed/)
+    expect(within(pending).getByRole('button', { name: 'Withdraw invitation' })).toBeInTheDocument()
+    expect(pending).not.toHaveTextContent('Synthetic7Token9x')
   })
 })

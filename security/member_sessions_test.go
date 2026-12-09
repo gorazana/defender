@@ -2,16 +2,16 @@ package security_test
 
 import (
 	"context"
+	"testing"
+
 	contractauth "github.com/goravel/framework/contracts/auth"
 	mockshttp "github.com/goravel/framework/mocks/http"
 	mockssession "github.com/goravel/framework/mocks/session"
-	corecontracts "github.com/gorazana/core/contracts"
 	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/defender/contracts"
 	"github.com/gorazana/defender/domain"
 	"github.com/gorazana/defender/security"
 	"github.com/stretchr/testify/mock"
-	"testing"
 )
 
 type capturedTenantAuth struct {
@@ -97,20 +97,5 @@ func TestTenantUserProviderRejectsDeletedIdentity(t *testing.T) {
 	}
 	if err := p.RetriveByID(new(string), "7"); err == nil {
 		t.Fatal("invalid target accepted")
-	}
-}
-
-func TestTenantOwnerProvisioningRejectsInvalidCredentialsBeforeHashing(t *testing.T) {
-	adapter := &security.TenantAccounts{}
-	for _, input := range []corecontracts.TenantOwnerInput{
-		{Name: "Owner", Email: "owner@example.test", Password: "short"},
-		{Name: "Owner", Email: "owner@example.test", Password: "éééé"},
-		{Name: "Owner", Email: "owner@example.test", Password: "ééééééééééééééééééééééééééééééééééééé"},
-		{Name: "Owner", Email: "invalid", Password: "Long-enough"},
-		{Name: "", Email: "owner@example.test", Password: "Long-enough"},
-	} {
-		if _, _, err := adapter.ProvisionOwner(context.Background(), input); err != corecontracts.ErrInvalidTenantOwner {
-			t.Fatalf("invalid owner input accepted: %v", err)
-		}
 	}
 }

@@ -17,24 +17,32 @@ import (
 	contractshttp "github.com/goravel/framework/contracts/http"
 	"github.com/goravel/framework/foundation"
 	goravelgin "github.com/goravel/gin"
-	corecontracts "github.com/gorazana/core/contracts"
 	coredomain "github.com/gorazana/core/domain"
-	corehttp "github.com/gorazana/core/http"
+	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/core/testing/fakes"
 	"github.com/gorazana/defender/domain"
 	"github.com/gorazana/defender/usecases"
 )
 
+// avatarIdentity stands in for core.identity: the request's scope actor.
 type avatarIdentity struct {
 	user *domain.User
+	kind scope.ActorKind
 }
 
-func (identity *avatarIdentity) UserID(context.Context) (uint, error) {
+func (identity *avatarIdentity) actor() scope.Actor {
 	if identity.user == nil || identity.user.ID == 0 || !identity.user.Active() {
-		return 0, corehttp.ErrUnauthenticated
+		return scope.Actor{}
 	}
-	return identity.user.ID, nil
+	kind := identity.kind
+	if kind == scope.Anonymous {
+		kind = scope.User
+	}
+	return scope.Actor{ID: scope.ActorID(identity.user.ID), Kind: kind}
 }
+
+// currentAvatarIdentity is the identity avatarTestContext signs requests in as.
+var currentAvatarIdentity = &avatarIdentity{}
 
 type avatarHTTPStore struct {
 	user  *domain.User
@@ -94,7 +102,9 @@ func avatarTestContext(method, path, version string) (contractshttp.Context, *ht
 	ctx.Request = httptest.NewRequest(method, path, nil)
 	ctx.Request.Header.Set("Accept", "application/json")
 	ctx.Params = ginengine.Params{{Key: "version", Value: version}}
-	return goravelgin.NewContext(ctx), recorder
+	request := goravelgin.NewContext(ctx)
+	request.WithContext(scope.WithActor(request.Context(), currentAvatarIdentity.actor()))
+	return request, recorder
 }
 
 func avatarTestApp(t *testing.T) *avatarIdentity {
@@ -104,7 +114,8 @@ func avatarTestApp(t *testing.T) *avatarIdentity {
 	foundation.App = app
 	t.Cleanup(func() { foundation.App = original })
 	identity := &avatarIdentity{}
-	app.Instance(corecontracts.CurrentIdentityBinding, identity)
+	currentAvatarIdentity = identity
+	t.Cleanup(func() { currentAvatarIdentity = &avatarIdentity{} })
 	return identity
 }
 
@@ -113,17 +124,18 @@ func TestAvatarHandlersRequireAnActiveHumanSession(t *testing.T) {
 	for _, test := range []struct {
 		name   string
 		id     uint
+		kind   scope.ActorKind
 		status string
 		want   int
 	}{
-		{"anonymous", 0, domain.StatusActive, http.StatusUnauthorized},
-		{"inactive", 7, domain.StatusInactive, http.StatusUnauthorized},
-		{"support", corecontracts.SupportIdentityBase + 1, domain.StatusActive, http.StatusForbidden},
-		{"service", corecontracts.APIIdentityBase + 1, domain.StatusActive, http.StatusForbidden},
+		{"anonymous", 0, scope.User, domain.StatusActive, http.StatusUnauthorized},
+		{"inactive", 7, scope.User, domain.StatusInactive, http.StatusUnauthorized},
+		{"support", 8, scope.Support, domain.StatusActive, http.StatusForbidden},
+		{"service", 9, scope.Service, domain.StatusActive, http.StatusForbidden},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			user := &domain.User{Base: coredomain.Base{ID: test.id}, Status: test.status}
-			identity.user = user
+			identity.user, identity.kind = user, test.kind
 			c := &Controller{}
 			for _, handler := range []func(contractshttp.Context) contractshttp.Response{c.AccountAvatar, c.UploadAccountAvatar, c.RemoveAccountAvatar} {
 				ctx, response := avatarTestContext("POST", "/account/avatar", "version")

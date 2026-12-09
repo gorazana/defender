@@ -18,7 +18,8 @@ import (
 	gormio "gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
-	corecontracts "github.com/gorazana/core/contracts"
+	"github.com/gorazana/core/contracts/tenancy"
+	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/defender/database/migrations"
 )
 
@@ -56,11 +57,11 @@ func (o pruningSuccessORM) Transaction(run func(contractsorm.Query) error) error
 }
 
 type pruningNoTenants struct {
-	corecontracts.TenantOperations
+	tenancy.Tenants
 	calls int
 }
 
-func (p *pruningNoTenants) Tenants(context.Context) ([]uint, error) {
+func (p *pruningNoTenants) After(context.Context, scope.TenantID, int) ([]scope.TenantID, error) {
 	p.calls++
 	return nil, nil
 }
@@ -121,7 +122,7 @@ func TestSessionPruneRegisteredHandlerReturnsNilAfterDatabaseSuccess(t *testing.
 		}
 	}
 	operations := &pruningNoTenants{}
-	app.Instance(corecontracts.TenantOperationsBinding, operations)
+	app.Instance(tenancy.TenantsBinding, operations)
 	handle := pruneHandler(t, r)
 	for range 2 {
 		if err := handle(t.Context(), struct{}{}); err != nil {

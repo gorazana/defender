@@ -4,14 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	coresecurity "github.com/gorazana/core/contracts/security"
 	"path/filepath"
 	"testing"
 	"time"
 
-	contractsdatabase "github.com/goravel/framework/contracts/database"
-	contractsorm "github.com/goravel/framework/contracts/database/orm"
-	goravelgorm "github.com/goravel/framework/database/gorm"
+	coresecurity "github.com/gorazana/core/contracts/security"
+
 	"github.com/goravel/sqlite"
 	sqlite3 "github.com/ncruces/go-sqlite3"
 	sqlitedriver "github.com/ncruces/go-sqlite3/driver"
@@ -19,17 +17,19 @@ import (
 	gormio "gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
-	corecontracts "github.com/gorazana/core/contracts"
 	coredatabase "github.com/gorazana/core/database"
 	coredomain "github.com/gorazana/core/domain"
 	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/defender/contracts"
 	"github.com/gorazana/defender/domain"
+	"github.com/gorazana/defender/internal/storetest"
 )
 
-// memberTestProvider opens core TenantDB on one SQLite file through
-// Goravel's ORM, without booting the application.
+// memberTestProvider opens the member tables of one SQLite file through
+// core database.Scoped (storetest installs the application), without
+// booting the application.
 type memberTestProvider struct {
+	t   testing.TB
 	orm *gormio.DB
 }
 
@@ -49,21 +49,14 @@ func (testGrammar) CompileJsonColumnsUpdate(values map[string]any) (map[string]a
 	return values, nil
 }
 
-func (p memberTestProvider) tenant(ctx context.Context) coredatabase.TenantDB {
-	tenant := scope.From(ctx).Tenant
-	// The query carries ctx: the entities' "tenant" global scope reads it.
-	query := goravelgorm.NewQuery(ctx, nil, contractsdatabase.Config{Driver: "sqlite"}, p.orm, testGrammar{sqlite.NewGrammar(nil, "")}, nil, nil, nil, nil)
-	return coredatabase.NewTenantDB(uint(tenant), "", query, func(fn func(contractsorm.Query) error) error {
-		tx, err := query.BeginTransaction()
-		if err != nil {
-			return err
-		}
-		if err := fn(tx); err != nil {
-			_ = tx.Rollback()
-			return err
-		}
-		return tx.Commit()
-	})
+// tenant opens the store of the tenant in ctx.
+func (p memberTestProvider) tenant(ctx context.Context) coredatabase.DB {
+	p.t.Helper()
+	db, err := coredatabase.Scoped(ctx)
+	if err != nil {
+		p.t.Fatalf("database.Scoped: %v", err)
+	}
+	return db
 }
 
 func (p memberTestProvider) open(ctx context.Context) (*MemberUsers, *MemberRoles, *MemberPermissions, *MemberAuthorization, error) {
@@ -85,12 +78,13 @@ func memberTestDB(t *testing.T) (memberTestProvider, context.Context, context.Co
 	}
 	t.Cleanup(func() { raw.Close() })
 	raw.SetMaxOpenConns(1)
-	p := memberTestProvider{orm: orm}
+	p := memberTestProvider{t: t, orm: orm}
+	storetest.Install(t, orm, nil)
 	for _, q := range []string{
 		`PRAGMA foreign_keys=ON`,
 		`CREATE TABLE member_sso_policy(tenant_id INTEGER PRIMARY KEY,required BOOLEAN NOT NULL DEFAULT false,break_glass_user_id INTEGER NOT NULL DEFAULT 0,revision INTEGER NOT NULL DEFAULT 0)`,
 		`CREATE TABLE member_external_identities(tenant_id INTEGER,provider_id TEXT,subject TEXT,provider_label TEXT,user_id INTEGER,created_at TEXT,PRIMARY KEY(tenant_id,provider_id,subject))`,
-		`CREATE TABLE member_users(tenant_id INTEGER,id INTEGER,name TEXT,email TEXT,password TEXT,created_at TIMESTAMP,created_by INTEGER,updated_at TIMESTAMP,updated_by INTEGER,status TEXT DEFAULT 'active',last_sign_in_at TIMESTAMP,email_verified_at TIMESTAMP,password_changed_at TIMESTAMP,mfa_secret TEXT,mfa_enabled_at TIMESTAMP,mfa_last_step INTEGER DEFAULT 0,password_change_required BOOLEAN DEFAULT 0,avatar_version TEXT DEFAULT '',PRIMARY KEY(tenant_id,id),UNIQUE(tenant_id,email))`,
+		`CREATE TABLE member_users(tenant_id INTEGER,id INTEGER,name TEXT,email TEXT,password TEXT,created_at TIMESTAMP,created_by INTEGER,updated_at TIMESTAMP,updated_by INTEGER,status TEXT DEFAULT 'active',last_sign_in_at TIMESTAMP,email_verified_at TIMESTAMP,password_changed_at TIMESTAMP,mfa_secret TEXT,mfa_enabled_at TIMESTAMP,mfa_last_step INTEGER DEFAULT 0,avatar_version TEXT DEFAULT '',PRIMARY KEY(tenant_id,id),UNIQUE(tenant_id,email))`,
 		`CREATE TABLE member_account_sessions(tenant_id INTEGER,id TEXT,user_id INTEGER,device TEXT,address TEXT,created_at INTEGER,last_seen_at INTEGER,ended_at INTEGER,ended_reason TEXT,PRIMARY KEY(tenant_id,id))`,
 		`CREATE TABLE member_account_avatars(tenant_id INTEGER,user_id INTEGER,version TEXT,media_type TEXT,content_base64 TEXT,PRIMARY KEY(tenant_id,user_id))`,
 		`CREATE TABLE access_person_accounts(tenant_id INTEGER,person_id TEXT,user_id INTEGER,email TEXT,name TEXT,locale TEXT,role_keys TEXT,created_by INTEGER,created_at DATETIME,PRIMARY KEY(tenant_id,person_id))`,
@@ -159,7 +153,7 @@ func TestTenantRepositoriesIsolateIdentitiesAndGrants(t *testing.T) {
 	if allowed, err := gb.Allows(b, bob.ID, "access.users.view"); err != nil || !allowed {
 		t.Fatalf("direct grant: %v %v", allowed, err)
 	}
-	if err = ua.UpdatePassword(a, alice.ID, "new-hash", alice.ID, false); err != nil {
+	if err = ua.UpdatePassword(a, alice.ID, "new-hash", alice.ID); err != nil {
 		t.Fatal(err)
 	}
 	read, err := ua.FindByEmail(a, alice.Email)
@@ -181,103 +175,6 @@ func TestTenantRepositoriesIsolateIdentitiesAndGrants(t *testing.T) {
 	}
 	if allowed, err := gb.Allows(b, bob.ID, "access.users.view"); err != nil || allowed {
 		t.Fatalf("deleted user still grants: %v %v", allowed, err)
-	}
-}
-func TestTenantProvisionOwnerAndCatalogueAreExplicit(t *testing.T) {
-	p, a, b := memberTestDB(t)
-	defs := []coresecurity.Permission{{Name: "access.dashboard.view"}, {Name: "access.users.view"}}
-	u := &domain.User{Name: "Owner", Email: "owner@example.test", PasswordHash: "hash"}
-	id, err := provisionTenantOwner(p.tenant(a), defs, u)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if id == 0 {
-		t.Fatal("zero owner")
-	}
-	if _, err = provisionTenantOwner(p.tenant(a), defs, &domain.User{Name: "Replacement", Email: u.Email, PasswordHash: "replaced"}); err == nil {
-		t.Fatal("owner provisioning repeated")
-	}
-	users, _, perms, gate, _ := p.open(a)
-	read, err := users.Get(a, id)
-	if err != nil || read.PasswordHash != "hash" {
-		t.Fatal("owner password changed")
-	}
-	for _, d := range defs {
-		if ok, err := gate.Allows(a, id, d.Name); err != nil || !ok {
-			t.Fatalf("owner grant %s: %v %v", d.Name, ok, err)
-		}
-	}
-	n, _ := perms.Count(a)
-	if n != 2 {
-		t.Fatalf("catalogue count %d", n)
-	}
-	if err = ensureMemberCatalogue(p.tenant(a), []coresecurity.Permission{{Name: "tenancy.tenants.update"}}); err == nil {
-		t.Fatal("platform permission accepted")
-	}
-	other, _, _, _, _ := p.open(b)
-	if n, _ := other.Count(b); n != 0 {
-		t.Fatal("provisioned another tenant")
-	}
-	if _, _, _, _, err = NewMemberRepositories(context.Background()); err == nil {
-		t.Fatal("unscoped constructor accepted")
-	}
-}
-
-// PWD-01: an owner reset in one tenant never touches another tenant's owner,
-// even with the same email and identifiers; it flags the owner and ends only
-// that owner's sessions.
-func TestTenantOwnerResetStaysInItsTenant(t *testing.T) {
-	p, a, b := memberTestDB(t)
-	defs := []coresecurity.Permission{{Name: "access.users.view"}}
-	if _, err := resetTenantOwnerPassword(p.tenant(a), "hash-x"); !errors.Is(err, corecontracts.ErrTenantOwnerMissing) {
-		t.Fatalf("reset without an owner: %v", err)
-	}
-	idA, err := provisionTenantOwner(p.tenant(a), defs, &domain.User{Name: "Owner A", Email: "owner@example.test", PasswordHash: "hash-a", PasswordChangeRequired: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	idB, err := provisionTenantOwner(p.tenant(b), defs, &domain.User{Name: "Owner B", Email: "owner@example.test", PasswordHash: "hash-b"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	owner, err := tenantOwner(p.tenant(a))
-	if err != nil || owner.ID != idA || !owner.PasswordChangeRequired {
-		t.Fatalf("owner A = %#v %v", owner, err)
-	}
-	for _, ctx := range []context.Context{a, b} {
-		p.exec(t, `INSERT INTO member_account_sessions(tenant_id,id,user_id,created_at,last_seen_at)VALUES(?,?,?,1,1)`, map[context.Context]uint{a: 1, b: 2}[ctx], "s", map[context.Context]uint{a: idA, b: idB}[ctx])
-	}
-	ub, _, _, _, _ := p.open(b)
-	if required, err := ub.PasswordChangeRequired(b, idB); err != nil || required {
-		t.Fatalf("owner B flagged before any reset: %v %v", required, err)
-	}
-	reset, err := resetTenantOwnerPassword(p.tenant(b), "hash-b2")
-	if err != nil || reset.ID != idB || !reset.PasswordChangeRequired {
-		t.Fatalf("reset B = %#v %v", reset, err)
-	}
-	ua, _, _, _, _ := p.open(a)
-	if read, _ := ua.Get(a, idA); read.PasswordHash != "hash-a" {
-		t.Fatal("tenant B's reset changed tenant A's owner")
-	}
-	if read, _ := ub.Get(b, idB); read.PasswordHash != "hash-b2" || !read.PasswordChangeRequired {
-		t.Fatalf("owner B after reset = %#v", read)
-	}
-	var open int
-	if err := p.orm.Raw(`SELECT COUNT(*) FROM member_account_sessions WHERE ended_at IS NULL AND tenant_id = 1`).Scan(&open).Error; err != nil || open != 1 {
-		t.Fatalf("tenant A sessions ended: %d %v", open, err)
-	}
-	if err := p.orm.Raw(`SELECT COUNT(*) FROM member_account_sessions WHERE ended_at IS NULL AND tenant_id = 2`).Scan(&open).Error; err != nil || open != 0 {
-		t.Fatalf("owner B kept a session: %d %v", open, err)
-	}
-	// Choosing their own password clears the flag in that tenant only.
-	if err := ub.UpdatePassword(b, idB, "hash-b3", idB, false); err != nil {
-		t.Fatal(err)
-	}
-	if required, _ := ub.PasswordChangeRequired(b, idB); required {
-		t.Fatal("flag kept after the owner chose a password")
-	}
-	if required, _ := ua.PasswordChangeRequired(a, idA); !required {
-		t.Fatal("tenant B's change cleared tenant A's flag")
 	}
 }
 
@@ -529,33 +426,8 @@ func TestTenantBulkWritesStayInScope(t *testing.T) {
 	}
 }
 
-// An owner role with no holder (its holder deleted) no longer blocks
-// provisioning: the new account takes the existing role (R3-REVIEW).
-func TestTenantProvisionOwnerReusesUnheldOwnerRole(t *testing.T) {
-	p, a, _ := memberTestDB(t)
-	defs := []coresecurity.Permission{{Name: "access.users.view"}}
-	first, err := provisionTenantOwner(p.tenant(a), defs, &domain.User{Name: "Owner", Email: "owner@example.test", PasswordHash: "hash"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	users, _, _, gate, _ := p.open(a)
-	if err = users.Delete(a, first); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = tenantOwner(p.tenant(a)); !errors.Is(err, corecontracts.ErrTenantOwnerMissing) {
-		t.Fatalf("owner after delete: %v", err)
-	}
-	second, err := provisionTenantOwner(p.tenant(a), defs, &domain.User{Name: "Second", Email: "second@example.test", PasswordHash: "hash-2"})
-	if err != nil {
-		t.Fatalf("unheld owner role blocked provisioning: %v", err)
-	}
-	if owner, err := tenantOwner(p.tenant(a)); err != nil || owner.ID != second {
-		t.Fatalf("owner %v %v", owner, err)
-	}
-	if ok, err := gate.Allows(a, second, "access.users.view"); err != nil || !ok {
-		t.Fatalf("owner grant: %v %v", ok, err)
-	}
-	if _, err = provisionTenantOwner(p.tenant(a), defs, &domain.User{Name: "Third", Email: "third@example.test", PasswordHash: "hash-3"}); !errors.Is(err, corecontracts.ErrTenantOwnerExists) {
-		t.Fatalf("held owner role: %v", err)
-	}
+// realm is the account realm of the tenant in ctx.
+func (p memberTestProvider) realm(ctx context.Context) accountRealm {
+	db := p.tenant(ctx)
+	return accountRealm{scoped: true, tenant: db, db: db}
 }

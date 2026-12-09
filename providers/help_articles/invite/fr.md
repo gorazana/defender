@@ -4,19 +4,20 @@ Invitez un collègue à choisir son mot de passe et accordez-lui les accès néc
 
 ## Étapes
 
-1. Ouvrez la liste des utilisateurs et choisissez « Nouvel utilisateur ».
-2. Renseignez « Nom complet » et « Adresse e-mail », puis cochez « Inviter par e-mail ».
-3. Dans « Rôles », choisissez au moins un rôle que vous pouvez attribuer.
-4. Vérifiez les informations et choisissez « Créer l’utilisateur ».
+1. Ouvrez la liste des utilisateurs et choisissez « Nouvel utilisateur ».
+2. Renseignez « Nom complet » et « Adresse e-mail ».
+3. Dans « Rôles », choisissez au moins un rôle que vous pouvez attribuer.
+4. Vérifiez les informations et choisissez « Créer l’utilisateur ».
 
 ## Ensuite
 
-Le collègue reçoit une invitation à choisir son mot de passe. La création du compte ne signifie pas qu’il a accepté l’invitation.
+Un lien d’invitation à usage unique s’affiche une seule fois. Copiez-le et transmettez-le à votre collègue en privé ; il lui est aussi envoyé par e-mail lorsque l’envoi d’e-mails fonctionne. Il ouvre le lien, choisit son propre mot de passe et se connecte. Le lien ne sert qu’une fois et expire au bout de sept jours. Personne d’autre ne choisit ni ne voit son mot de passe.
 
 ## Problèmes courants
 
-- Si « Inviter par e-mail » est absent ou qu’un rôle est verrouillé, demandez l’aide d’un administrateur disposant des autorisations nécessaires.
+- Si un rôle est verrouillé, demandez l’aide d’un administrateur disposant des autorisations nécessaires.
 - Corrigez les erreurs affichées près des champs avant de réessayer.
-- Si l’invitation n’arrive pas, vérifiez l’adresse e-mail et demandez au collègue de consulter ses courriers indésirables. Si l’action est disponible sur le compte, utilisez « Renvoyer l’invitation ».
+- Si le lien a été perdu ou a expiré, ouvrez l’invitation en attente et choisissez « Nouveau lien » : les liens précédents cessent de fonctionner. Choisissez « Retirer l’invitation » pour supprimer une invitation devenue inutile.
+- Si une personne ne peut plus se connecter, choisissez « Envoyer un lien de réinitialisation » sur son compte. Elle choisit un nouveau mot de passe et est déconnectée partout.
 
 [Ouvrir la liste des utilisateurs](/admin/users)

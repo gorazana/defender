@@ -19,9 +19,7 @@ import (
 	accessconfig "github.com/gorazana/defender/config"
 	"github.com/gorazana/defender/contracts"
 	"github.com/gorazana/defender/database/repositories"
-	"github.com/gorazana/defender/documents"
 	"github.com/gorazana/defender/domain"
-	"github.com/gorazana/defender/gates"
 	"github.com/gorazana/defender/http/controllers"
 	"github.com/gorazana/defender/http/middleware"
 	"github.com/gorazana/defender/security"
@@ -54,21 +52,16 @@ func (*AccessProvider) Relationship() binding.Relationship {
 	return binding.Relationship{
 		Bindings: []string{
 			contracts.UserRepositoryBinding,
-			corecontracts.PermissionCheckerBinding,
 			contracts.PasswordHasherBinding,
 			contracts.SessionBinding,
 			contracts.UserDirectoryBinding,
 			contracts.RoleRepositoryBinding,
 			contracts.PermissionRepositoryBinding,
 			corecontracts.WorkspaceActorsBinding,
-			corecontracts.CurrentIdentityBinding,
-			corecontracts.TenantAccountsBinding,
-			corecontracts.LandlordAccountsBinding,
-			corecontracts.ExternalIdentitiesBinding,
-			corecontracts.TenantPermissionsBinding,
-			corecontracts.PermissionDirectoryBinding,
-			corecontracts.APIPermissionCatalogueBinding,
-			corecontracts.MemberAccountsBinding,
+			contracts.ExternalIdentitiesBinding,
+			contracts.PermissionDirectoryBinding,
+			contracts.APIPermissionCatalogueBinding,
+			contracts.MemberAccountsBinding,
 			ControllerBinding,
 			AdminControllerBinding,
 		},
@@ -97,20 +90,15 @@ func (*AccessProvider) Configure(cfg config.Config) error {
 // Every operation receives its request context as an argument; no request is retained.
 func (p *AccessProvider) Register(app foundation.Application) {
 	r := module.For(app, "access")
-	tenantPermissions := tenantCatalogue(p.Permissions)
 	ui.RouteKeys.Add(r,
 		ui.RouteKey{Key: "auth.login", Route: "access.login.show"},
 		ui.RouteKey{Key: "auth.logout", Route: "access.logout.store"},
 		ui.RouteKey{Key: "auth.account", Route: "access.account.show"},
 		ui.RouteKey{Key: "auth.register", Route: "access.registration.create"},
-		ui.RouteKey{Key: "auth.password_change", Route: "access.password_change.show"},
 		ui.RouteKey{Key: "auth.password_update", Route: "access.account_password.update"},
 		ui.RouteKey{Key: "auth.password_recovery", Route: "access.password_recovery.create"},
 	)
 
-	// A temporary password chosen by someone else holds its owner on the
-	// change page until they choose their own (PWD-01).
-	pipeline.Middleware.Add(r, pipeline.Stage{When: pipeline.AfterSession, Handler: middleware.RequirePasswordChange(security.PasswordChangeRequired)})
 	pipeline.BodyLimits.Add(r, pipeline.BodyLimit{Route: "POST /account/avatar", Bytes: domain.MaxAvatarBytes + (64 << 10)})
 
 	registerHelp(app)
@@ -122,37 +110,16 @@ func (p *AccessProvider) Register(app foundation.Application) {
 	audit.Types.Add(r, controllers.AuditTypes...)
 	registerNotifications(r)
 	registerSecuritySettings(r)
-	app.Singleton(corecontracts.TenantPermissionsBinding, func(app foundation.Application) (any, error) {
-		return documents.MemberPermissions{App: app}, nil
-	})
 	p.registerLifecycle(r)
 	registerSessionPruning(app)
-	app.Singleton(corecontracts.CurrentIdentityBinding, func(app foundation.Application) (any, error) { return app.Make(contracts.SessionBinding) })
-	app.Singleton(corecontracts.TenantAccountsBinding, func(app foundation.Application) (any, error) {
-		passwords, err := resolve[contracts.PasswordHasher](app, contracts.PasswordHasherBinding)
-		if err != nil {
-			return nil, err
-		}
-		return &security.TenantAccounts{Passwords: passwords, Definitions: tenantPermissions}, nil
-	})
-	app.Singleton(corecontracts.LandlordAccountsBinding, func(app foundation.Application) (any, error) {
-		users, err := resolve[contracts.UserRepository](app, contracts.UserRepositoryBinding)
-		if err != nil {
-			return nil, err
-		}
-		return security.LandlordAccounts{Users: users}, nil
-	})
 	app.Singleton(contracts.UserRepositoryBinding, func(foundation.Application) (any, error) {
 		return repositories.NewUsers(), nil
 	})
-	app.Singleton(corecontracts.PermissionCheckerBinding, func(foundation.Application) (any, error) {
-		return security.SupportChecker{Inner: repositories.NewAuthorization()}, nil
-	})
-	app.Singleton(corecontracts.MemberAccountsBinding, func(foundation.Application) (any, error) { return memberAccounts{}, nil })
-	app.Singleton(corecontracts.PermissionDirectoryBinding, func(foundation.Application) (any, error) {
+	app.Singleton(contracts.MemberAccountsBinding, func(foundation.Application) (any, error) { return memberAccounts{}, nil })
+	app.Singleton(contracts.PermissionDirectoryBinding, func(foundation.Application) (any, error) {
 		return repositories.PermissionDirectory{}, nil
 	})
-	app.Singleton(corecontracts.APIPermissionCatalogueBinding, func(foundation.Application) (any, error) {
+	app.Singleton(contracts.APIPermissionCatalogueBinding, func(foundation.Application) (any, error) {
 		return security.NewAPIGrantCatalogue(), nil
 	})
 	app.Singleton(contracts.PasswordHasherBinding, func(app foundation.Application) (any, error) {
@@ -177,7 +144,7 @@ func (p *AccessProvider) Register(app foundation.Application) {
 		}
 		return security.SupportActors{Inner: repositories.NewWorkspaceActors(users)}, nil
 	})
-	app.Singleton(corecontracts.ExternalIdentitiesBinding, func(foundation.Application) (any, error) { return security.ExternalBridge{}, nil })
+	app.Singleton(contracts.ExternalIdentitiesBinding, func(foundation.Application) (any, error) { return security.ExternalBridge{}, nil })
 	app.Singleton(ControllerBinding, newController)
 	app.Singleton(AdminControllerBinding, newAdminController)
 }
@@ -186,7 +153,6 @@ func (p *AccessProvider) Register(app foundation.Application) {
 func (p *AccessProvider) Boot(app foundation.Application) {
 	mustValidateRolePresets(app)
 	security.RegisterMemberGuard(app.MakeAuth())
-	p.mustInstallPermissions(app)
 	middleware.RegisterRateLimiters(app.MakeRateLimiter())
 	security.RequireEnrolment(app.MakeGate())
 	if err := bootWorkspace(app); err != nil {
@@ -347,23 +313,4 @@ func twoFactor(users contracts.UserRepository, passwords contracts.PasswordHashe
 // devices builds the own-sessions use case (realm-aware store).
 func devices() *usecases.Devices {
 	return &usecases.Devices{Store: security.Devices(), Current: security.CurrentDevice, Idle: sessionLifetime(facades.Config())}
-}
-
-func (p *AccessProvider) mustInstallPermissions(app foundation.Application) {
-	if err := p.bootPermissions(app); err != nil {
-		panic(err)
-	}
-}
-
-func (p *AccessProvider) bootPermissions(app foundation.Application) error {
-	session, err := app.Make(contracts.SessionBinding)
-	if err != nil {
-		return err
-	}
-	checker, err := app.Make(corecontracts.PermissionCheckerBinding)
-	if err != nil {
-		return err
-	}
-	return gates.RegisterPermissions(app, app.MakeGate(), "access", p.Permissions,
-		session.(contracts.Session), checker.(corecontracts.PermissionChecker), app.MakeLog())
 }

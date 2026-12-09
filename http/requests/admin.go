@@ -109,14 +109,14 @@ func passwordMessages(ctx contractshttp.Context, fields map[string]string) contr
 const MaxPasswordBytes = 72
 
 // ParseUser validates the administration user form. It reads no password:
-// a new account receives a generated temporary password (PWD-01), and any
-// password field a client still sends is ignored, never echoed back.
+// every new account is invited and its owner chooses one through a link
+// (ADR-23 R62), and any password field a client still sends is ignored,
+// never echoed back.
 func ParseUser(ctx contractshttp.Context, creating bool) (usecases.UserInput, error) {
 	rules := map[string]any{
 		"name":  "required|string|max:100",
 		"email": "required|email|max:255",
 	}
-	invite := creating && ctx.Request().Input("invite") == "1"
 	rules["status"] = "in:" + domain.StatusActive + "," + domain.StatusInactive
 	validator, err := ctx.Request().Validate(rules, frameworkvalidation.PrepareForValidation(normalizeFields),
 		passwordMessages(ctx, map[string]string{"status.in": corehttp.Text(ctx, "access.choose_active_or_inactive", nil)}))
@@ -127,7 +127,6 @@ func ParseUser(ctx contractshttp.Context, creating bool) (usecases.UserInput, er
 		Name:   strings.TrimSpace(ctx.Request().Input("name")),
 		Email:  strings.ToLower(strings.TrimSpace(ctx.Request().Input("email"))),
 		Status: strings.TrimSpace(ctx.Request().Input("status")),
-		Invite: invite,
 	}
 	roleIDs, roleValues, roleErr := IDs(ctx, "roles")
 	permissionIDs, permissionValues, permissionErr := IDs(ctx, "permissions")

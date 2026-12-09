@@ -19,7 +19,6 @@ try {
     $env:TESTBENCH_EMAIL = 'smoke@example.test'
     $env:TESTBENCH_PASSWORD = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
     Write-Host "::add-mask::$env:TESTBENCH_PASSWORD"
-    $env:TENANT_LANDLORD_DOMAINS = '127.0.0.1,localhost'
     $env:APP_PORT = '3000'
     Push-Location -LiteralPath $app
     try {

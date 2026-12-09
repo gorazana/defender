@@ -2,6 +2,7 @@ package repositories
 
 import (
 	"context"
+
 	contractsorm "github.com/goravel/framework/contracts/database/orm"
 	"github.com/gorazana/defender/contracts"
 	"github.com/gorazana/defender/database/entities"
@@ -13,7 +14,7 @@ var _ contracts.Avatars = AccountStore{}
 
 func (r accountRealm) avatars() contractsorm.Query {
 	if r.scoped {
-		return r.tenant.Model(&entities.MemberAccountAvatar{})
+		return r.tenant.Query().Model(&entities.MemberAccountAvatar{})
 	}
 	return r.landlord.Model(&entities.AccountAvatar{})
 }

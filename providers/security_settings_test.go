@@ -28,7 +28,7 @@ func securitySettingRegistries(t *testing.T) [2]*module.Registry {
 		app := &foundation.Application{Container: foundation.NewContainer()}
 		app.Instance(binding.Config, cfg)
 		core := module.New([]byte(fmt.Sprintf(`{"schema":2,"key":"core","package":%q,"version":%q,"core":%q,"title":"core.title","summary":"core.summary"}`, manifest.CorePackage, module.CoreVersion, "^"+module.CoreVersion)))
-		access := module.New([]byte(`{"schema":2,"key":"access","package":"github.com/gorazana/defender","version":"0.5.0","core":"^0.8.0","title":"access.title","summary":"access.summary"}`))
+		access := module.New([]byte(`{"schema":2,"key":"access","package":"github.com/gorazana/defender","version":"0.6.0","core":"^0.9.0","title":"access.title","summary":"access.summary"}`))
 		r := module.NewRegistry(core, access)
 		module.Bind(app, r)
 		r.Providers(cfg)

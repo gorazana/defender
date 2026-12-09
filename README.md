@@ -19,9 +19,35 @@ root (for development, `.testbench/app`), rather than from this package.
 Accounts, sign-in, sessions, roles, permissions and user administration for
 the landlord and, when Tenancy is installed, every tenant.
 
-## Go facade
+## Security ports
 
-Import `github.com/gorazana/defender/facades` and call `facades.Accounts()` in a booted app. The accessor resolves `security.landlord_accounts` and returns the `contracts.LandlordAccounts` lookup interface and an error.
+Defender implements core's four security ports (`core/contracts/security`,
+ADR-23 R39), each bound by its own provider that binds nothing else, so an
+application can select another implementation of any one of them in
+`config/core.go` (`core.capabilities`):
+
+| Port | Binding | Provider | Implementation |
+| --- | --- | --- | --- |
+| `security.Identity` | `security.identity` | `providers.IdentityProvider` | `security.Identity`: the realm's session guard; a bearer token is a `Service` actor, a tenant's active support session a `Support` actor |
+| `security.Permissions` | `security.permissions` | `providers.PermissionsProvider` | `security.Permissions`: whole-tenant grants (R44); `Where` is `(nil, true)` when allowed |
+| `security.Catalogue` | `security.catalogue` | `providers.CatalogueProvider` | `repositories.Catalogue`: `Sync` (owner check, label upsert; in a tenant the owner role receives each added permission) and `Prune` (grants first, 500 ids per statement, `permission_role` then `permission_user` then the rows) |
+| `security.Accounts` | `security.accounts` | `providers.AccountsProvider` | `security.Accounts`: `Find`, `ByEmail`, `Invite` (members with or without direct grants, tenant owners; no password crosses the port) |
+
+The realm is the tenant in scope: tenant 0 reads and writes the installation
+tables (`users`, `permissions`, …), a tenant its member tables through the
+tenant database. Core calls `Catalogue.Sync` from `modules:apply`
+(`authz.SyncCatalogues`) and `Prune` from `module:purge`; Gate abilities are
+defined by core (`authz.Register`), not by Defender.
+
+Defender's own account contracts (`MemberAccounts`, `AccountPersonLinks`,
+`ExternalIdentities`, `SignInOptions`, `PermissionDirectory`, automatic
+accounts) live in `github.com/gorazana/defender/contracts`.
+
+Test support: `testing/accounttest` (`Owner`, `Accept`, `SignIn`,
+`ResetPassword`) signs accounts in through Defender's real routes with links
+from captured mail; `testing/browsertest` (`Configure`, `Seed`) prepares the
+generated application's browser run, and `tests/e2e/sessions.setup.ts` signs
+each realm in once per run.
 
 ## Contents
 
@@ -45,7 +71,7 @@ in `bootstrap/modules.go` like every other module.
 
 - Sign-in, sign-out, optional public registration and own-password change,
   for browsers and JSON clients.
-- Account recovery, email verification, invitations and temporary passwords.
+- Account recovery, email verification and one-time invitation and reset links.
 - Two-step verification with authenticator and recovery codes.
 - A session index per account, with sign-out of other browsers and nightly
   pruning.
@@ -92,7 +118,7 @@ account stores after seeding:
 ```bash
 gorazana add tenancy@v0.5.0
 go run . artisan tenant:migrate --all   # member_* tables in shared storage and every tenant
-go run . artisan tenant:permissions --all --grant-owner
+go run . artisan modules:apply          # syncs every catalogue through security.catalogue
 ```
 
 Open `/login` and sign in with the seed account. An account holding
@@ -140,7 +166,7 @@ token with any GET before the next write.
 | --- | --- |
 | `contracts` | Ports: user repository, password hashing, session, user directory, roles, permissions, sign-ins, plus repository errors |
 | `usecases` | Framework-independent operations: register, login, logout, current user, change password, recovery, devices, two-step verification, user and role administration |
-| `domain` | User data and rules, temporary passwords, TOTP, avatars; no Goravel or GORM |
+| `domain` | User data and rules, TOTP, avatars; no Goravel or GORM |
 | `database/entities`, `database/mappers`, `database/repositories` | ORM records, entity ↔ domain mappers and the port implementations |
 | `database/migrations` (and `tenant/`), `database/seeders`, `database/factories` | Schema, native seeders and test factories |
 | `security` | Goravel adapters: passwords, sessions, the tenant guard, mail, two-step verification, support actors |
@@ -199,17 +225,20 @@ Account storage and the `access.*` permission catalogue remain owned by Defender
   `tenant` guard. Guard session keys include the tenant ID, and identity reads
   check that the user still exists in that store. Tenant sessions and
   landlord accounts never stand in for each other.
-- Tenant repositories use `facades.TenantDB(ctx)`; every query and grant join
-  is constrained by `tenant_id`. Tenant migrations register their table
+- Tenant repositories use core's `database.Scoped(ctx)` (entities embed
+  `database.Owned`); every query and grant join is constrained by `tenant_id`. Tenant migrations register their table
   definitions with the provider.
 - Pivot tables have composite primary keys and cascading foreign keys.
 - The landlord users migration (`20261106210000_create_access_users_table`)
   also adds `name`, `email`, `password`, `created_by` and `updated_by` when an
   earlier starter migration already created an empty `users` table without
   them.
-- The core `TenantAccounts` port provisions a tenant's first owner with the
-  `owner` role. It creates tenant-only grants and never copies landlord
-  administrator credentials or platform permissions. Later tenant account
+- `security.Accounts.Invite` with `Owner: true` (in the tenant's scope)
+  creates the tenant's owner, invited, with the `owner` role. The role holds
+  every permission of the tenant's catalogue, and `Catalogue.Sync` grants it
+  each permission it adds later. Nothing is copied from the installation
+  realm, and the owner chooses a password on the invitation page; owner
+  recovery is the normal password reset. Later tenant account
   administration reuses the same use cases and pages with scoped adapters.
 - Tenant transfers include password hashes and all grants.
 - Landlord and tenant use the same `/login`, `/account` and `/logout` paths on
@@ -220,8 +249,8 @@ Account storage and the `access.*` permission catalogue remain owned by Defender
 - `facades.Gate(ctx).Allows("access.users.view", nil)` checks role and direct
   grants. It denies missing grants, unknown abilities, a missing identity and
   lookup errors. There is no wildcard or role-name bypass.
-- Each catalogue permission becomes a Gate ability (`gates/permissions.go`).
-  The provider only wires the session, checker and log into it.
+- Core defines one Gate ability per declared permission (`authz.Register`)
+  and answers it through `security.permissions`, Defender's `Permissions`.
 - Checks read a permission set held for the current request or job attempt
   (`core/authz/permissionset`). One statement loads an actor's names per
   realm. Grants changed by another request apply from the next request or
@@ -311,46 +340,55 @@ Browser writes post a `return` field with the list URL. It is accepted only
 for the same list path. The response redirects there with a one-time
 confirmation, or back to the drawer with flashed safe input and field errors.
 
-### Temporary passwords
+### One-time account links (ADR-23 R62)
 
-Nobody chooses another person's password.
+No password is ever generated for, chosen by, stored readable for, or shown
+to anyone other than its owner. Administrators work only with one-time links.
 
-- Creating an account (unless invited) and an administrator's reset generate a
-  16-character password (`domain.GenerateTemporaryPassword`, `crypto/rand`,
-  no `0`, `O`, `1`, `l` or `I`) and set `password_change_required` on `users`
-  or `member_users`.
-- The value is shown once. Browsers get it through a session flash read by the
-  next users page (`oneTimeReveal`); JSON clients get it in the create or reset
-  response (`temporary_password`). It never appears in old input, errors,
-  notices, logs or audit records.
-- While the flag is set, the `access.password_change` middleware (a
-  `module.Definition.AfterSession` contribution) redirects pages to
-  `/password/change` and answers JSON session requests with 403 and
-  `reason: password_change_required`. Sign-in, the two-step challenge,
-  sign-out and the change form stay reachable. Bearer API tokens are not
-  affected.
-- Choosing a password on `/password/change`, on `/account` or through a
-  recovery link clears the flag. A reset rotates the credential stamp, so the
-  person's sessions end.
-- `AUTH_SEED_*` and `starter:init` accounts are never flagged.
+- **Every new account is invited.** Creating a user (`access.users.create`)
+  creates an `invited` account whose password is the hash of a discarded
+  secret, and issues an invitation link valid for seven days.
+- **Send reset link** (`access.users.reset_password`, granted by migration to
+  every holder of `access.users.update`) issues a reset link valid for 24
+  hours for an active account within the administrator's authority, never for
+  oneself (`access.link.self`). It is the same mechanism as "Forgot
+  password?" (`Recovery.IssueReset`, `MailOnly` for self-service,
+  `ShowAndMail` for administrators): a newer link of either entry point
+  invalidates the older ones, and completing it ends every session of the
+  account. Two-step verification stays required.
+- A link is shown **once**: browsers get it through a `corehttp.FlashSecret`
+  value read by the next users page of the same realm (`linkReveal`); JSON
+  clients get it in the issuing response only (`link`). It is also emailed
+  when `security.MailReady` (the R59.7.5 table) holds. It never appears in old
+  input, errors, notices, logs, audit records or the pending list.
+- Pending invitations are listed for holders of `access.users.invite` with
+  **New link** (every earlier link stops working) and **Withdraw** (the
+  invited account is deleted). A pending reset link can be cancelled.
+- A support session acts only within its session's grants, never on an
+  owner-standing account. A bearer API credential never receives a link
+  (`access.link.people_only`).
+- Audit: `access.link.issued`, `access.link.revoked` and
+  `access.link.redeemed`, with the purpose, expiry and whether it was mailed;
+  never the token or the URL.
+- Temporary passwords and forced password change (PWD-01) are gone. Accounts
+  still flagged `password_change_required` lose their administrator-known
+  password at the v0.9.0 migrations and need a reset link.
 
 ### Recovery, verification and invitations
 
 - `/forgot-password` answers every address the same way. An active account
-  receives a single-use reset link valid for one hour. `/reset-password/{token}`
+  receives a single-use reset link valid for 24 hours. `/reset-password/{token}`
   sets a new password once, revokes every session (credential stamp), marks
   the address verified and sends the `access.password_changed` security
   notice.
 - `/account/verification` sends a link valid for 24 hours.
   `/verify-email/{token}` confirms the address once, and only while the account
   still has it.
-- Administrators with `access.users.invite` can create an account with
-  "Invite by email" instead of a password. The account is `invited` and cannot
-  sign in. Its link is valid for seven days; `/invitation/{token}` lets the
-  person choose a password, which activates the account, verifies the address
-  and signs them in. The user drawer resends a pending invitation. Accounts
-  created by a Data import are invited the same way (the import's status
-  column applies only to existing accounts).
+- Every account an administrator creates is `invited` and cannot sign in.
+  Its link is valid for seven days; `/invitation/{token}` lets the person
+  choose a password, which activates the account, verifies the address and
+  signs them in. Accounts created by a Data import are invited by email only
+  (the import's status column applies only to existing accounts).
 - Tokens are 256-bit random values. Only their SHA-256 hash is stored, in
   `account_tokens` (landlord) or `member_account_tokens` (tenant, constrained
   by `tenant_id`). A new token withdraws the person's earlier unused ones;
@@ -376,7 +414,7 @@ them only through core ports, without importing Directory.
 - **Give access** (on Directory's person page) calls the core
   `MemberAccounts.InviteMember` port (`access.member_accounts`). It creates an
   `invited` account (no password is set or shown; the owner chooses one from
-  the emailed invitation, as for "Invite by email"), gives it the roles asked
+  the emailed invitation link), gives it the roles asked
   within the actor's own authority, links it to the person through
   `AccountPersonLinks` (bound by Directory) and audits `access.user.created`
   and `access.user.invited` with the person ID.
@@ -447,9 +485,9 @@ Jobs schedules page can change it. Each run:
 - deletes entries that ended more than 90 days ago
   (`usecases.SessionRetention`);
 - covers the platform and every tenant. `usecases.SessionPruner` enters each
-  tenant through `TenantOperations` (operation lock and `scope.Scope`), skips a
-  tenant that is unavailable (suspended, outside its licence or busy with a
-  database operation) until the next run, and fails the run for one tenant's
+  tenant through `tenancy.Tenants.Enter` (operation lock and `scope.Scope`),
+  walking `After` in pages of 100, skips a tenant that is unavailable
+  (suspended, outside its licence, moving or deleted) until the next run, and fails the run for one tenant's
   error only after the others are done;
 - touches at most 500 entries per statement (IDs read first, so the update or
   delete is bounded on SQLite and PostgreSQL) and at most 200 batches per step
@@ -534,7 +572,7 @@ revocation, profile images and the `/admin/*` routes are not throttled.
 | --- | --- |
 | `access.login` | 20/minute per peer; 5/minute per peer and normalised email; 30 per 15 minutes per account across all peers |
 | `access.register` | 5/hour per peer |
-| `access.password` | 5/minute per peer and session (own password, temporary password, two-step setup) |
+| `access.password` | 5/minute per peer and session (own password, two-step setup) |
 | `access.two_factor` | 30/minute per peer |
 | `access.recovery` | 20 per 15 minutes per peer (reset, verification, invitation links) |
 
@@ -682,8 +720,6 @@ is a core route (`core.workspace.home`) that requires `core.home.view`.
 | GET | `/register` | `access.registration.create` | public; 404 when registration is off |
 | POST | `/register` | `access.registration.store` | public; 404 when off, `access.register` limit |
 | POST | `/logout` | `access.logout.store` | signed in |
-| GET | `/password/change` | `access.password_change.show` | signed in, temporary password |
-| POST | `/password/change` | `access.password_change.store` | signed in, temporary password |
 | GET | `/account` | `access.account.show` | signed in |
 | POST | `/account/password` | `access.account_password.update` | signed in; confirms the current password |
 | POST | `/account/verification` | `access.account_verification.store` | signed in |
@@ -744,13 +780,12 @@ What the pages offer:
 
 - **Users**: search, status and role filters, sort, page sizes, columns and
   density. The profile drawer shows status, last activity, roles and effective
-  access. The edit drawer covers details, status, roles, direct permissions
-  (`#access`) and password (`#password`).
-- **Create** sets roles and direct permissions and either generates a
-  temporary password (shown once) or sends an invitation. **Save** replaces
-  details, status and access. **Password** resets to a generated temporary
-  password (shown once) and ends the account's sessions. **Delete** removes the
-  account and its grants.
+  access, with **New link** and **Withdraw** for an invitation and **Send
+  reset link** for an active account. The edit drawer covers details, status,
+  roles and direct permissions (`#access`).
+- **Create** sets roles and direct permissions and invites the account; its
+  invitation link is shown once. **Save** replaces details, status and
+  access. **Delete** removes the account and its grants.
 - **Bulk users** takes `action` of `activate`, `deactivate` or `role:<id>` for
   `ids[]`. **Bulk roles** takes `action=delete` for `ids[]`, each checked like a
   single delete. **Delete** on a role removes the role and its assignments.
@@ -773,7 +808,6 @@ These use the session cookie and CSRF token like browser forms.
 | POST | `/api/login` | `access.api_login.store` | public |
 | POST | `/api/login/two-factor` | `access.api_login_two_factor.store` | held sign-in |
 | POST | `/api/logout` | `access.api_logout.store` | session |
-| POST | `/api/password/change` | `access.api_password_change.store` | signed in, temporary password |
 | GET | `/api/me` | `access.api_account.show` | signed in |
 | POST | `/api/forgot-password` | `access.api_password_recovery.store` | public |
 | POST | `/api/reset-password/{token}` | `access.api_password_reset.update` | link holder |
@@ -818,8 +852,9 @@ curl -s -b reset.txt -c reset.txt -H "X-CSRF-TOKEN: $TOKEN" \
 | `access.permissions.create`, `.update`, `.delete` | Reserved for future catalogue tooling; grant nothing today |
 | `access.security_policy.manage` | Change the two-step verification policy settings |
 
-Core materializes installation declarations through `modules:apply`. Tenant
-catalogues are installed by `tenant:permissions`, using the tenant availability filter.
+Core materializes installation and tenant declarations through
+`modules:apply` (`authz.SyncCatalogues` → `security.catalogue`), using each
+catalogue's availability filter.
 
 ## Commands
 
@@ -834,13 +869,11 @@ uses these shared commands:
 | `modules:apply` | Materializes each owner’s installation catalogue and runs module lifecycle hooks; grants nothing except explicit upgrade migrations |
 | `db:seed --seeder=AccessDatabaseSeeder` | Roles → seed account, in order |
 | `db:seed --seeder=AccessRoleSeeder` | Creates `administrator` and `member` and grants permissions |
-| `db:seed --seeder=AccessUserSeeder` | Creates the `AUTH_SEED_*` account if missing and gives it `administrator`; never changes an existing name or password |
-| `tenant:permissions` | Installs every registered tenant catalogue, Access's included |
+| `db:seed --seeder=AccessUserSeeder` | Creates the `AUTH_SEED_*` account if missing: an installation operator with `administrator` when a module other than core provides `tenancy.tenants`, otherwise the owner of the one tenant (ADR-23 R63.1); never changes an existing name, password or role |
 
 ```bash
 go run . artisan modules:apply
 go run . artisan db:seed --seeder=AccessDatabaseSeeder
-go run . artisan tenant:permissions --tenant 1 --grant-owner   # one tenant, also grant its owner role
 ```
 
 How the seeders work:
@@ -921,8 +954,8 @@ return corehttp.SuccessResponse(ctx, contractshttp.Json{"data": report})
 ```
 
 - Names are `<module>.<resource>.<action>` with the first segment equal to
-  the registrar's owner. `core/authz.ValidPermissionName` checks the shape in
-  both the installation seeder and the tenant installer. Duplicate names and
+  the registrar's owner. Core's `security.Declarations` validator and
+  Defender's `Catalogue.Sync` check the shape. Duplicate names and
   conflicting ownership are rejected. `Label` holds the translation key;
   ownership comes from `module.For(app, owner)`.
 - Declare each name once. `security.TenantOnly` is the default;
@@ -931,12 +964,11 @@ return corehttp.SuccessResponse(ctx, contractshttp.Json{"data": report})
 - Providers contribute declarations to their application's registry.
   Installation seeders use declarations whose `Available` is not
   `security.TenantOnly`; tenant catalogues use those whose `Available` is not
-  `security.InstallationOnly`. Module seeders persist with
-  `core/authz.SeedPermissions`.
-- Register the Gate ability through the module's own lifecycle. The tenant
-  installer reads `security.Declarations`, so `tenant:permissions` also
-  installs newly declared permissions in existing tenants.
-- Access owns the persistence adapter behind the core permission checker.
+  `security.InstallationOnly`. `modules:apply` syncs them through
+  `security.catalogue` (core's `authz.SyncCatalogues`).
+- Core registers the Gate abilities; modules register none.
+- Defender owns the persistence behind `security.permissions` and
+  `security.catalogue`.
 
 ### Responses
 
@@ -963,30 +995,18 @@ singletons:
 | `contracts.PermissionRepository` | `access.permission_repository` | `repositories.NewPermissions()` |
 | `contracts.PasswordHasher` | `access.password_hasher` | `security.Passwords`, wrapping Goravel Hash |
 | `contracts.Session` | `access.session` | Stateless `security.Sessions` |
-| `core/contracts.PermissionChecker` | `security.permission_checker` | `security.SupportChecker` over the authorization repository |
-| `core/contracts.CurrentIdentity` | `security.current_identity` | The session adapter |
 | `core/contracts.WorkspaceActors` | `workspace.actors` | `security.SupportActors` over `repositories.WorkspaceActors`; also implements `WorkspaceActorNames` (batch names of active accounts, read through `ActorNames`) and `WorkspaceActorsByEmail` (`FindEachByEmail`, read through `ActorsByEmail`) |
-| `core/contracts.TenantAccounts` | `security.tenant_accounts` | `security.TenantAccounts` |
-| `core/contracts.LandlordAccounts`, `core/contracts.LandlordAccountDirectory` | `security.landlord_accounts` | `security.LandlordAccounts` |
-| `core/contracts.TenantPermissionInstaller` | `security.tenant_permissions` | `documents.MemberPermissions` |
-| `core/contracts.PermissionDirectory` | `access.permission_directory` | `repositories.PermissionDirectory` |
-| `core/contracts.ExternalIdentities` | `access.external_identities` | `security.ExternalBridge` |
+| `contracts.PermissionDirectory` | `access.permission_directory` | `repositories.PermissionDirectory` |
+| `contracts.ExternalIdentities` | `access.external_identities` | `security.ExternalBridge` |
+| `contracts.MemberAccounts` | `access.member_accounts` | Per-call member account use case |
 | API permission catalogue | `access.api_permission_catalogue` | `security.NewAPIGrantCatalogue()` |
 | HTTP controller | `access.controller` | Register, login, logout, current user, change password, recovery, devices, two-step verification |
 | Admin controller | `access.admin_controller` | User, role and permission administration |
 
-- The neutral `security.*` keys are the authoritative provider contracts.
-  Consumers use the binding constants in `core/contracts`.
-- `LandlordAccounts.LandlordUserID` finds active accounts for owner selection.
-  The additional `LandlordAccountDirectory.LandlordAccountsByID` capability
-  reads ID, name, email and status in batches of 500 IDs, always from the
-  landlord store even if the context has a tenant scope. Missing, deleted
-  and zero IDs are omitted. Inactive and invited accounts retain their
-  explicit status; legacy empty statuses become `active`. Errors return no
-  partial result, and password or grant columns are never selected. A
-  custom user repository must implement this additional batch capability;
-  otherwise directory reads return an error classified as `kernel/errs.Unavailable`,
-  while existing owner-email lookup remains available.
+- The four `security.*` ports are bound by their own providers (see
+  [Security ports](#security-ports)). `security.Accounts.Find` reads ID,
+  name, email and status of the realm in scope in batches of 500 IDs; unknown
+  IDs are omitted and password or grant columns are never selected.
 - `FindEachByEmail` answers like `FindByEmail` for many addresses: it reads
   the realm's accounts in one statement per 500 addresses, selecting only
   ID, name, email and status. An address matches only the whole stored
@@ -1008,9 +1028,7 @@ singletons:
   translation catalogue, the `access.users` search provider, audit and
   notification types, the two policy settings, the session-pruning job and the
   lifecycle in `providers/lifecycle.go`.
-- `TenantPermissionInstaller` is bound by `AccessProvider`, so generated
-  tenant modules can install their catalogues without Documentation.
-  `AccessReadSourcesProvider`, `AccessDataProvider` and
+- `AccessReadSourcesProvider`, `AccessDataProvider` and
   `AccessPrivacyProvider` implement `module.Integration`. Their `Integrates()`
   declarations name optional manifest requirements. `Registry.Providers` omits
   the whole provider when its registry capability is unavailable; a selected
@@ -1020,16 +1038,12 @@ singletons:
   provider. Custom personal-data registration calls `AccountPersonalData(app)`
   with the owning application; its account-person unlink callback resolves
   through that application and preserves typed operation errors.
-- The same port removes a module's catalogue for `module:purge`.
-  `Prunable(ctx, module)` counts the permission rows that module owns in the
-  organisation in `ctx` and the role and user grants that name them;
-  `Prune(ctx, module)` deletes them in one transaction, grants first.
-  Ownership is the row's `module` column, so another module's permissions
-  stay, and every statement is constrained to the organisation in scope, so
-  another organisation in a shared store keeps its rows. Access's own and
-  Tenancy's catalogues are refused. The landlord half is
-  `core/authz.PrunablePermissions` and `PrunePermissions`, on `permissions`,
-  `permission_role` and `permission_user`. Both are idempotent.
+- `security.catalogue`'s `Prune(ctx, module, keep, apply)` removes a
+  module's permissions not in `keep` from the realm in `ctx` with every role
+  and direct grant naming them, in one transaction, grants first; with
+  `apply == false` it only counts. Ownership is the row's `module` column, so
+  another module's permissions stay, and every tenant statement is
+  constrained to the tenant in scope.
 - Core lifecycle ordering, phases and seeder finalisation are described in
   [core/module](https://github.com/gorazana/core/blob/main/module/README.md).
 

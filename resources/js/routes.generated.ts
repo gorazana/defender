@@ -45,9 +45,6 @@ export const routes = {
   api_logout: {
     store: route<never, 'post'>('access.api_logout.store', 'post', '/api/logout'),
   },
-  api_password_change: {
-    store: route<never, 'post'>('access.api_password_change.store', 'post', '/api/password/change'),
-  },
   api_password_recovery: {
     store: route<never, 'post'>('access.api_password_recovery.store', 'post', '/api/forgot-password'),
   },
@@ -74,10 +71,6 @@ export const routes = {
   },
   logout: {
     store: route<never, 'post'>('access.logout.store', 'post', '/logout'),
-  },
-  password_change: {
-    show: route<never, 'get'>('access.password_change.show', 'get', '/password/change'),
-    store: route<never, 'post'>('access.password_change.store', 'post', '/password/change'),
   },
   password_recovery: {
     create: route<never, 'get'>('access.password_recovery.create', 'get', '/forgot-password'),
@@ -114,10 +107,12 @@ export const routes = {
     export: route<never, 'get'>('access.users.export', 'get', '/admin/users/export'),
     index: route<never, 'get'>('access.users.index', 'get', '/admin/users'),
     invitation: route<'id', 'post'>('access.users.invitation', 'post', '/admin/users/{id}/invitation'),
-    password: route<'id', 'post'>('access.users.password', 'post', '/admin/users/{id}/password'),
+    invitation_withdraw: route<'id', 'post'>('access.users.invitation_withdraw', 'post', '/admin/users/{id}/invitation/withdraw'),
     people: route<'id', 'get'>('access.users.people', 'get', '/admin/users/{id}/people'),
     person_create: route<'id', 'post'>('access.users.person_create', 'post', '/admin/users/{id}/person/create'),
     person_link: route<'id', 'post'>('access.users.person_link', 'post', '/admin/users/{id}/person'),
+    reset_link: route<'id', 'post'>('access.users.reset_link', 'post', '/admin/users/{id}/reset-link'),
+    reset_link_cancel: route<'id', 'post'>('access.users.reset_link_cancel', 'post', '/admin/users/{id}/reset-link/cancel'),
     reset_two_factor: route<'id', 'post'>('access.users.reset_two_factor', 'post', '/admin/users/{id}/two-factor/reset'),
     show: route<'id', 'get'>('access.users.show', 'get', '/admin/users/{id}'),
     status: route<'id', 'post'>('access.users.status', 'post', '/admin/users/{id}/status'),

@@ -19,6 +19,7 @@ type AccountTokenColumns struct {
 	ExpiresAt int64  `gorm:"column:expires_at"`
 	UsedAt    *int64 `gorm:"column:used_at"`
 	CreatedAt int64  `gorm:"column:created_at;autoCreateTime:false"`
+	Mailed    bool   `gorm:"column:mailed"`
 }
 
 type AccountToken struct {
@@ -28,7 +29,7 @@ type AccountToken struct {
 func (AccountToken) TableName() string { return "account_tokens" }
 
 type MemberAccountToken struct {
-	coredatabase.TenantColumn
+	coredatabase.Owned
 	AccountTokenColumns
 }
 
@@ -52,7 +53,7 @@ type AccountSession struct {
 func (AccountSession) TableName() string { return "account_sessions" }
 
 type MemberAccountSession struct {
-	coredatabase.TenantColumn
+	coredatabase.Owned
 	AccountSessionColumns
 }
 

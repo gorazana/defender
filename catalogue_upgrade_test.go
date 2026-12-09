@@ -2,17 +2,22 @@ package defender_test
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"reflect"
 	"testing"
 	"time"
 
+	"github.com/goravel/framework/contracts/binding"
 	frameworkconsole "github.com/goravel/framework/contracts/console"
+	"github.com/goravel/framework/contracts/database/orm"
+	"github.com/goravel/framework/contracts/database/schema"
 	"github.com/goravel/framework/contracts/foundation"
 	frameworkfoundation "github.com/goravel/framework/foundation"
 	coreconsole "github.com/gorazana/core/console"
-	"github.com/gorazana/core/contracts"
 	"github.com/gorazana/core/contracts/security"
+	"github.com/gorazana/core/contracts/tenancy"
+	tenancyfake "github.com/gorazana/core/contracts/tenancy/fake"
 	"github.com/gorazana/core/module"
 	"github.com/gorazana/defender/database/repositories"
 	"github.com/gorazana/defender/database/seeders"
@@ -30,6 +35,7 @@ func (c catalogueApplyContext) Deadline() (time.Time, bool) { return c.ctx.Deadl
 func (c catalogueApplyContext) Done() <-chan struct{}       { return c.ctx.Done() }
 func (c catalogueApplyContext) Err() error                  { return c.ctx.Err() }
 func (c catalogueApplyContext) Value(key any) any           { return c.ctx.Value(key) }
+func (catalogueApplyContext) Info(string)                   {}
 func (c catalogueApplyContext) Option(key string) string {
 	if key == "installed" {
 		return c.installed
@@ -46,7 +52,7 @@ func catalogueUpgradeRegistry(t *testing.T, app foundation.Application, version 
 	// the database and checker are real, already bound to the app.
 	registry := module.NewRegistry(
 		descriptor("core", "github.com/gorazana/core", module.CoreVersion),
-		descriptor("access", "github.com/gorazana/defender", "0.5.0"),
+		descriptor("access", "github.com/gorazana/defender", "0.6.0"),
 		descriptor("reports", "example.test/reports", version),
 	)
 	module.Bind(app, registry)
@@ -63,10 +69,40 @@ func catalogueUpgradeRegistry(t *testing.T, app foundation.Application, version 
 	}
 }
 
+// catalogueStoreSchema is the schema modules:apply's scoped-migration step
+// (migrate:scoped, ADR-23 R48) uses on the single store: it creates only
+// core_scoped_migrations; no fixture module declares a scoped migration.
+type catalogueStoreSchema struct {
+	schema.Schema
+	db  *sql.DB
+	orm orm.Orm
+}
+
+func (s catalogueStoreSchema) Connection(string) schema.Schema { return s }
+func (s catalogueStoreSchema) Orm() orm.Orm                    { return s.orm }
+func (s catalogueStoreSchema) HasTable(table string) bool {
+	var n int
+	_ = s.db.QueryRow("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?", table).Scan(&n)
+	return n > 0
+}
+func (s catalogueStoreSchema) Create(table string, _ func(schema.Blueprint)) error {
+	if table != "core_scoped_migrations" {
+		return fmt.Errorf("fixture schema creates only core_scoped_migrations, not %s", table)
+	}
+	_, err := s.db.Exec("CREATE TABLE core_scoped_migrations(signature VARCHAR(255) PRIMARY KEY, applied_at TIMESTAMP)")
+	return err
+}
+
 func TestModuleUpgradeAddsCatalogueRowWithoutGrant(t *testing.T) {
 	db, _ := homeUpgradeStore(t, "", "core")
 	app := frameworkfoundation.App
-	app.Instance(contracts.PermissionCheckerBinding, repositories.NewAuthorization())
+	app.Instance(binding.Schema, catalogueStoreSchema{db: db, orm: app.MakeOrm()})
+	app.Instance(security.CatalogueBinding, repositories.Catalogue{})
+	// An installation with no tenant yet: modules:apply's catalogue sync
+	// walks tenancy.tenants after the installation (ADR-23 R42 step 2), and
+	// this fixture holds only the installation tables. Tenant catalogues are
+	// covered by the Catalogue contract suite (security/ports_contract_test.go).
+	app.Instance(tenancy.TenantsBinding, tenancyfake.NewTenants())
 	// Supply the remaining columns of the real Defender catalogue and
 	// role schema in this disposable fixture. Existing grants are retained.
 	for _, statement := range []string{
