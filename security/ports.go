@@ -379,8 +379,7 @@ func (a Accounts) Invite(ctx context.Context, inv coresecurity.Invitation) (core
 
 // Pending lists the realm's pending links of purpose, oldest first, without
 // their secrets (at most usecases.PendingLinkLimit). Each token records
-// whether it was mailed (ADR-23 R64.3 §4); PendingLink.Mailed carries it once
-// the core pin has that field.
+// whether it was mailed (ADR-23 R64.3 §4); PendingLink.Mailed carries it.
 func (a Accounts) Pending(ctx context.Context, purpose coresecurity.LinkPurpose) ([]coresecurity.PendingLink, error) {
 	token, err := tokenPurpose(purpose)
 	if err != nil {
@@ -405,7 +404,7 @@ func (a Accounts) Pending(ctx context.Context, purpose coresecurity.LinkPurpose)
 	out := make([]coresecurity.PendingLink, 0, len(pending))
 	for _, p := range pending {
 		out = append(out, coresecurity.PendingLink{Account: scope.ActorID(p.User.ID), Name: p.User.Name, Email: p.User.Email,
-			Owner: owners[p.User.ID], Purpose: purpose, IssuedAt: p.IssuedAt, Expires: p.Expires})
+			Owner: owners[p.User.ID], Purpose: purpose, IssuedAt: p.IssuedAt, Expires: p.Expires, Mailed: p.Mailed})
 	}
 	return out, nil
 }

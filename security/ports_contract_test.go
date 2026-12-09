@@ -2,6 +2,7 @@ package security
 
 import (
 	"context"
+	"errors"
 	"strconv"
 	"strings"
 	"sync"
@@ -11,6 +12,7 @@ import (
 
 	coresecurity "github.com/gorazana/core/contracts/security"
 	"github.com/gorazana/core/contracts/security/contracttest"
+	"github.com/gorazana/core/kernel/errs"
 	"github.com/gorazana/core/kernel/scope"
 	"github.com/gorazana/core/kernel/subject"
 	"github.com/gorazana/defender/contracts"
@@ -317,7 +319,9 @@ func (f *accountsFixture) recovery(t *testing.T, ctx context.Context) *usecases.
 
 // Redeem drives Defender's own accept (/invitation/{token}) or reset
 // (/reset-password/{token}) use case with the link's secret, in tenant's
-// realm; it never sets the status column directly.
+// realm; it never sets the status column directly. A refused link
+// (contracts.ErrTokenInvalid) is errs.NotFound; any other failure fails t
+// (ADR-23 R64.2).
 func (f *accountsFixture) Redeem(t *testing.T, tenant scope.TenantID, link coresecurity.Link, password string) error {
 	t.Helper()
 	ctx := scope.WithTenant(context.Background(), tenant)
@@ -329,7 +333,15 @@ func (f *accountsFixture) Redeem(t *testing.T, tenant scope.TenantID, link cores
 	} else {
 		_, err = recovery.Reset(ctx, token, password)
 	}
-	return err
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, contracts.ErrTokenInvalid):
+		return errs.Wrap(err, errs.NotFound, "access.link.not_found")
+	default:
+		t.Fatalf("Redeem(%s link of %d) in realm %d: %v", link.Purpose, link.Account, tenant, err)
+		return nil
+	}
 }
 
 // Session opens a guard session for the active account id of tenant's
