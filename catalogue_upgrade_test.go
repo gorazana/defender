@@ -16,6 +16,8 @@ import (
 	frameworkfoundation "github.com/goravel/framework/foundation"
 	coreconsole "github.com/gorazana/core/console"
 	"github.com/gorazana/core/contracts/security"
+	"github.com/gorazana/core/contracts/tenancy"
+	tenancyfake "github.com/gorazana/core/contracts/tenancy/fake"
 	"github.com/gorazana/core/module"
 	"github.com/gorazana/defender/database/repositories"
 	"github.com/gorazana/defender/database/seeders"
@@ -96,6 +98,11 @@ func TestModuleUpgradeAddsCatalogueRowWithoutGrant(t *testing.T) {
 	app := frameworkfoundation.App
 	app.Instance(binding.Schema, catalogueStoreSchema{db: db, orm: app.MakeOrm()})
 	app.Instance(security.CatalogueBinding, repositories.Catalogue{})
+	// An installation with no tenant yet: modules:apply's catalogue sync
+	// walks tenancy.tenants after the installation (ADR-23 R42 step 2), and
+	// this fixture holds only the installation tables. Tenant catalogues are
+	// covered by the Catalogue contract suite (security/ports_contract_test.go).
+	app.Instance(tenancy.TenantsBinding, tenancyfake.NewTenants())
 	// Supply the remaining columns of the real Defender catalogue and
 	// role schema in this disposable fixture. Existing grants are retained.
 	for _, statement := range []string{
