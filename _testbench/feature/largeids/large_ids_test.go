@@ -50,7 +50,7 @@ func TestRoleIDsAboveTwoToThe53RoundTripExactly(t *testing.T) {
 			t.Fatalf("test ID %d is a safe integer", id)
 		}
 		if accounts.Served {
-			accounts.Exec(t, "INSERT INTO %s (id, name, display_name) VALUES (?, ?, ?)", []string{"roles"}, id, "large-"+strconv.Itoa(i), "Large role "+strconv.Itoa(i))
+			accounts.Exec(t, "INSERT INTO %s (id, name, display_name, description, created_at, updated_at) VALUES (?, ?, ?, '', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)", []string{"roles"}, id, "large-"+strconv.Itoa(i), "Large role "+strconv.Itoa(i))
 		} else {
 			accounts.Exec(t, "INSERT INTO %s (tenant_id, id, name, display_name, description, created_at, updated_at) VALUES (?, ?, ?, ?, '', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)", []string{"roles"}, accounts.Tenant, id, "large-"+strconv.Itoa(i), "Large role "+strconv.Itoa(i))
 		}
